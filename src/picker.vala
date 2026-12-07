@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.QrCodes {
@@ -15,7 +15,7 @@ namespace Singularity.Apps.QrCodes {
 
         public signal void chosen (ContactCard card);
 
-        public ContactPicker (Gtk.Application app, Gee.ArrayList<ContactCard> cards) {
+        public ContactPicker (Sit.Application app, Gee.ArrayList<ContactCard> cards) {
             base (app, true);
             this.cards = cards;
             set_title (_("Choose a Contact"));

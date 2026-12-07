@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.QrCodes {
@@ -1814,7 +1814,7 @@ namespace Singularity.Apps.QrCodes {
         private void choose_contact () {
             if ((stack.visible_child_name ?? "") != "create" || create_forms.visible_child_name != "contact") open_form ("contact");
             var cards = ContactBook.read_all ();
-            var picker = new ContactPicker ((Gtk.Application) application, cards);
+            var picker = new ContactPicker ((Sit.Application) application, cards);
             picker.transient_for = this;
             picker.chosen.connect ((card) => {
                 var info = card.to_info ();
@@ -1848,7 +1848,7 @@ namespace Singularity.Apps.QrCodes {
                 }
                 if (problem != null && info.security != "nopass" && info.password == "") {
                     show_page ("create-home");
-                    var dlg = new ConfirmDialog ((Gtk.Application) application, _("Password Not Available"), "dialog-password",
+                    var dlg = new ConfirmDialog ((Sit.Application) application, _("Password Not Available"), "dialog-password",
                         _("%s You can type the password yourself to make the code.").printf (problem), _("Type the Password"), ConfirmDialog.ActionStyle.SUGGESTED);
                     dlg.transient_for = this;
                     dlg.modal = true;
@@ -1914,7 +1914,7 @@ namespace Singularity.Apps.QrCodes {
 
         private void confirm_clear () {
             if (history.items.size == 0) return;
-            var dlg = new ConfirmDialog ((Gtk.Application) application, _("Clear History?"), "user-trash-symbolic",
+            var dlg = new ConfirmDialog ((Sit.Application) application, _("Clear History?"), "user-trash-symbolic",
                 ngettext ("The saved code is removed. This cannot be undone.", "All %d saved codes are removed. This cannot be undone.", history.items.size).printf (history.items.size),
                 _("Clear"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.transient_for = this;
@@ -1926,7 +1926,7 @@ namespace Singularity.Apps.QrCodes {
         }
 
         private void show_error (string title, string message) {
-            var dlg = new ConfirmDialog.message ((Gtk.Application) application, title, "dialog-error-symbolic", message);
+            var dlg = new ConfirmDialog.message ((Sit.Application) application, title, "dialog-error-symbolic", message);
             dlg.transient_for = this;
             dlg.modal = true;
             dlg.present ();

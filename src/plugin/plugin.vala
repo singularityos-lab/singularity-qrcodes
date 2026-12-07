@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 
 [ModuleInit]
 public void peas_register_types (TypeModule module) {
@@ -41,7 +41,7 @@ namespace Singularity.Apps.QrCodes {
             context.remove_quick_tile (tile);
         }
 
-        public Gtk.Widget? get_settings_widget () {
+        public Sit.Widget? get_settings_widget () {
             return null;
         }
 
