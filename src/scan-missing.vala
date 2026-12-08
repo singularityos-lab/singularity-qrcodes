@@ -8,7 +8,7 @@ namespace Singularity.Apps.QrCodes {
         }
 
         public Decoded[] decode_file (string path) throws Error {
-            throw new IOError.NOT_SUPPORTED (_("Reading QR codes needs the ZBar library."));
+            throw new IOError.NOT_SUPPORTED (_("Reading QR codes requires the ZBar library."));
         }
 
         public Decoded[] decode_pixbuf (Gdk.Pixbuf pixbuf) {

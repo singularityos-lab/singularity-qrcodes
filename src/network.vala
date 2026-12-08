@@ -69,7 +69,7 @@ namespace Singularity.Apps.QrCodes {
                 return new NetworkError.UNAVAILABLE (_("NetworkManager is not running, so QR Codes cannot join networks. Enter the password in your network settings instead."));
             }
             if (e is DBusError.ACCESS_DENIED || (e.message != null && e.message.contains ("PermissionDenied"))) {
-                return new NetworkError.DENIED (_("You are not allowed to add network connections."));
+                return new NetworkError.DENIED (_("Not authorized to add network connections."));
             }
             DBusError.strip_remote_error (e);
             return new NetworkError.FAILED (e.message);
@@ -182,7 +182,7 @@ namespace Singularity.Apps.QrCodes {
             try {
                 var bus = yield Bus.get (BusType.SYSTEM);
                 string? path = yield wifi_settings_path (bus);
-                if (path == null) throw new NetworkError.NOT_CONNECTED (_("This computer is not connected to a Wi-Fi network."));
+                if (path == null) throw new NetworkError.NOT_CONNECTED (_("Not connected to Wi-Fi."));
                 var reply = yield bus.call (NM_NAME, path, CONNECTION_IFACE, "GetSettings", null,
                     new VariantType ("(a{sa{sv}})"), DBusCallFlags.NONE, 5000, null);
                 var info = wifi_from_settings (reply.get_child_value (0));
@@ -246,7 +246,7 @@ namespace Singularity.Apps.QrCodes {
                 var mapped = map_error (e);
                 if (remote.has_suffix ("UserCanceled")) secret_problem = _("The password request was cancelled.");
                 else if (remote.has_suffix ("NoSecrets")) secret_problem = _("The password of %s is not saved on this computer.").printf (info.ssid);
-                else if (mapped is NetworkError.DENIED) secret_problem = _("You are not allowed to see the password of %s.").printf (info.ssid);
+                else if (mapped is NetworkError.DENIED) secret_problem = _("Not authorized to see the password of %s.").printf (info.ssid);
                 else secret_problem = mapped.message;
             }
             return info;

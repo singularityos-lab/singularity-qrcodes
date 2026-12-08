@@ -27,7 +27,7 @@ namespace Singularity.Apps.QrCodes {
             var empty = new StatusPage ();
             empty.icon_name = "x-office-addressbook";
             empty.title = _("No Contacts");
-            empty.description = _("People you add in Contacts appear here.");
+            empty.description = "";
             if (new DesktopAppInfo (CONTACTS_ID) != null) {
                 var open = new Button.with_label (_("Open Contacts"));
                 open.add_css_class ("pill");

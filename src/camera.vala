@@ -51,8 +51,8 @@ namespace Singularity.Apps.QrCodes {
             if (gen != generation) return;
             if (src == null) src = local_source ();
             if (src == null) {
-                if (portal_tried) throw new PortalError.NO_CAMERA (_("The camera could not be opened."));
-                throw new PortalError.NO_CAMERA (_("No camera was found. Connect a camera, or check that it is turned on and not used by another app."));
+                if (portal_tried) throw new PortalError.NO_CAMERA (_("Couldn't open the camera."));
+                throw new PortalError.NO_CAMERA (_("No camera found. Check that it is connected, on, and not in use by another app."));
             }
             build (src);
             running = true;
@@ -60,7 +60,7 @@ namespace Singularity.Apps.QrCodes {
             var ret = pipeline.set_state (Gst.State.PLAYING);
             if (ret == Gst.StateChangeReturn.FAILURE) {
                 stop ();
-                throw new IOError.FAILED (_("The camera could not be started."));
+                throw new IOError.FAILED (_("Couldn't start the camera."));
             }
         }
 
@@ -102,7 +102,7 @@ namespace Singularity.Apps.QrCodes {
             appsink.new_sample.connect (on_sample);
             pipeline.add_many (src, convert, scale, filter, appsink);
             if (!src.link (convert) || !convert.link (scale) || !scale.link (filter) || !filter.link (appsink)) {
-                throw new IOError.FAILED (_("The camera stream could not be set up."));
+                throw new IOError.FAILED (_("Couldn't set up the camera stream."));
             }
             bus_watch = pipeline.get_bus ().add_watch (Priority.DEFAULT, on_bus);
         }

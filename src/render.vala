@@ -43,7 +43,7 @@ namespace Singularity.Apps.QrCodes {
         public void save_png (QrCode qr, int module, string path) throws Error {
             var s = surface (qr, module);
             var status = s.write_to_png (path);
-            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("The image could not be saved."));
+            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("Couldn't save the image."));
         }
 
         public uint8[] png_bytes (QrCode qr, int module) throws Error {
@@ -53,7 +53,7 @@ namespace Singularity.Apps.QrCodes {
                 buffer.append (data);
                 return Cairo.Status.SUCCESS;
             });
-            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("The image could not be created."));
+            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("Couldn't create the image."));
             return buffer.steal ();
         }
 
@@ -143,7 +143,7 @@ namespace Singularity.Apps.QrCodes {
 
         public void save_barcode_png (Barcode b, int module, string path) throws Error {
             var status = barcode_surface (b, module).write_to_png (path);
-            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("The image could not be saved."));
+            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("Couldn't save the image."));
         }
 
         public uint8[] barcode_png_bytes (Barcode b, int module) throws Error {
@@ -152,7 +152,7 @@ namespace Singularity.Apps.QrCodes {
                 buffer.append (data);
                 return Cairo.Status.SUCCESS;
             });
-            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("The image could not be created."));
+            if (status != Cairo.Status.SUCCESS) throw new IOError.FAILED (_("Couldn't create the image."));
             return buffer.steal ();
         }
 

@@ -110,7 +110,7 @@ namespace Singularity.Apps.QrCodes {
                 uint32 code;
                 yield request (bus, "org.freedesktop.portal.Camera", "AccessCamera", null, opts, out code);
                 if (code == 1) throw new PortalError.CANCELLED ("cancelled");
-                if (code != 0) throw new PortalError.DENIED (_("QR Codes is not allowed to use the camera. You can allow it in the privacy settings."));
+                if (code != 0) throw new PortalError.DENIED (_("Camera access denied. Allow it in privacy settings."));
             } catch (Error e) {
                 throw map_dbus_error (e);
             }
@@ -121,7 +121,7 @@ namespace Singularity.Apps.QrCodes {
                     new Variant ("(@a{sv})", empty.end ()), new VariantType ("(h)"), DBusCallFlags.NONE, -1, null, null, out fds);
                 int32 index;
                 reply.get ("(h)", out index);
-                if (fds == null) throw new PortalError.FAILED (_("The camera could not be opened."));
+                if (fds == null) throw new PortalError.FAILED (_("Couldn't open the camera."));
                 return fds.get (index);
             } catch (Error e) {
                 throw map_dbus_error (e);

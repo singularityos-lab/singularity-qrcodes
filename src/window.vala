@@ -152,7 +152,7 @@ namespace Singularity.Apps.QrCodes {
             ((Widget) this).destroy.connect (() => camera.stop ());
 
             fill_history ();
-            if (history.load_error != null) show_toast (_("The history could not be read."));
+            if (history.load_error != null) show_toast (_("Couldn't read the history."));
             show_page ("welcome");
         }
 
@@ -244,7 +244,7 @@ namespace Singularity.Apps.QrCodes {
                 wp.add_action ("document-open-recent", _("History"), _("Codes you scanned or created before"), () => show_page ("history"));
             }
             if (!Scan.AVAILABLE) {
-                var note = new Label (_("Scanning is not available because this copy of QR Codes was built without the ZBar library."));
+                var note = new Label (_("Scanning unavailable: built without ZBar."));
                 note.wrap = true;
                 note.max_width_chars = 50;
                 note.justify = Justification.CENTER;
@@ -412,7 +412,7 @@ namespace Singularity.Apps.QrCodes {
             var page = new StatusPage ();
             page.icon_name = "dialog-warning";
             page.title = _("Scanning Is Not Available");
-            page.description = _("This copy of QR Codes was built without the ZBar library, which reads QR codes. You can still create codes.");
+            page.description = _("Built without ZBar: scanning is unavailable, creating works.");
             var b = new Button.with_label (_("Create a Code"));
             b.add_css_class ("pill");
             b.add_css_class ("suggested-action");
@@ -648,7 +648,7 @@ namespace Singularity.Apps.QrCodes {
             var empty = new StatusPage ();
             empty.icon_name = "dev.sinty.qrcodes";
             empty.title = _("Nothing to Show Yet");
-            empty.description = _("Fill in the form and the code appears here.");
+            empty.description = _("Empty form.");
             create_preview_stack.add_named (empty, "empty");
             preview.append (create_preview_stack);
             create_info = new Label ("");
@@ -764,7 +764,7 @@ namespace Singularity.Apps.QrCodes {
             empty.is_section = true;
             empty.app_icon_name = "document-open-recent";
             empty.title = _("No History Yet");
-            empty.subtitle = _("Codes you scan or create appear here.");
+            empty.subtitle = _("No codes yet.");
             if (Scan.AVAILABLE) empty.add_action ("camera-web", _("Scan a Code"), _("With the camera, from an image or from the screen"), () => show_page ("scan"));
             empty.add_action ("barcode", _("Create a Code"), _("For a link, a text, a Wi-Fi network or a contact"), () => show_page ("create-home"));
             history_stack.add_named (empty, "empty");
@@ -888,7 +888,7 @@ namespace Singularity.Apps.QrCodes {
                     scan_file (File.new_for_uri (uri), "screenshot");
                 } catch (PortalError e) {
                     if (e is PortalError.CANCELLED) return;
-                    show_error (_("Could Not Take a Screenshot"), (e is PortalError.UNSUPPORTED) ? _("Taking screenshots is not supported by the desktop portal on this system.") : e.message);
+                    show_error (_("Can't Take a Screenshot"), (e is PortalError.UNSUPPORTED) ? _("Taking screenshots is not supported by the desktop portal on this system.") : e.message);
                 }
             });
         }
@@ -907,7 +907,7 @@ namespace Singularity.Apps.QrCodes {
                         }
                     } catch (Error e) {
                     }
-                    show_toast (_("The picture in the clipboard could not be read"));
+                    show_toast (_("Couldn't read the picture in the clipboard"));
                 });
             } else if (formats.contain_gtype (typeof (Gdk.FileList))) {
                 clipboard.read_value_async.begin (typeof (Gdk.FileList), Priority.DEFAULT, null, (o, res) => {
@@ -958,7 +958,7 @@ namespace Singularity.Apps.QrCodes {
                     var found = scan_file_async.end (res);
                     show_decoded (found, source, label);
                 } catch (Error e) {
-                    nocode_page.title = _("Could Not Read the Picture");
+                    nocode_page.title = _("Can't Read the Picture");
                     nocode_page.description = read_error (e);
                     last_source = source;
                     show_page ("nocode");
@@ -1097,7 +1097,7 @@ namespace Singularity.Apps.QrCodes {
             last_source = source;
             if (found.length == 0) {
                 nocode_page.title = _("No Code Found");
-                nocode_page.description = source == "camera" ? "" : _("There is no code in this picture, or it is too small or blurry to read. Try a sharper picture, or crop it around the code.");
+                nocode_page.description = source == "camera" ? "" : _("No readable code. Use a sharper picture or crop around the code.");
                 show_page ("nocode");
                 return;
             }
@@ -1133,7 +1133,7 @@ namespace Singularity.Apps.QrCodes {
             foreach (var g in list) {
                 var group = new PreferencesGroup (list.size > 1 ? g.source : null);
                 if (g.codes.size == 0) {
-                    var row = new ActionRow (g.error != null ? _("Could not read this picture") : _("No code found"), g.error, "image-missing-symbolic");
+                    var row = new ActionRow (g.error != null ? _("Can't read this picture") : _("No code found"), g.error, "image-missing-symbolic");
                     row.activatable = false;
                     row.add_css_class ("dim-label");
                     group.add_row (row);
@@ -1435,7 +1435,7 @@ namespace Singularity.Apps.QrCodes {
                     Network.connect.end (res);
                     show_toast (_("Connecting to %s").printf (info.ssid));
                 } catch (NetworkError e) {
-                    show_error (_("Could Not Join the Network"), e.message);
+                    show_error (_("Can't Join the Network"), e.message);
                 }
             });
         }
@@ -1459,7 +1459,7 @@ namespace Singularity.Apps.QrCodes {
             try {
                 FileUtils.set_contents (path, vcard);
             } catch (Error e) {
-                show_error (_("Could Not Save the Contact"), e.message);
+                show_error (_("Can't Save the Contact"), e.message);
                 return;
             }
             var launcher = new FileLauncher (File.new_for_path (path));
@@ -1671,7 +1671,7 @@ namespace Singularity.Apps.QrCodes {
                     if (remember) remember_created ();
                     show_toast (_("Saved %s").printf (Path.get_basename (path)));
                 } catch (Error e) {
-                    show_error (_("Could Not Save the Code"), e.message);
+                    show_error (_("Can't Save the Code"), e.message);
                 }
             });
         }
@@ -1695,7 +1695,7 @@ namespace Singularity.Apps.QrCodes {
                     remember_created ();
                     show_toast (_("Image copied"));
                 } catch (Error e) {
-                    show_error (_("Could Not Copy the Code"), e.message);
+                    show_error (_("Can't Copy the Code"), e.message);
                 }
             }
         }
@@ -1834,7 +1834,7 @@ namespace Singularity.Apps.QrCodes {
         private void share_wifi () {
             show_page ("busy");
             busy_page.title = _("Reading the Wi-Fi Network…");
-            busy_page.description = _("You may be asked to allow QR Codes to see the password.");
+            busy_page.description = _("Showing the password may require authorization.");
             busy_cancel.visible = false;
             Network.current_wifi.begin ((o, res) => {
                 string? problem;
@@ -1843,7 +1843,7 @@ namespace Singularity.Apps.QrCodes {
                     info = Network.current_wifi.end (res, out problem);
                 } catch (NetworkError e) {
                     show_page ("create-home");
-                    show_error (_("Could Not Share the Wi-Fi Network"), e.message);
+                    show_error (_("Can't Share the Wi-Fi Network"), e.message);
                     return;
                 }
                 if (problem != null && info.security != "nopass" && info.password == "") {
@@ -1883,7 +1883,7 @@ namespace Singularity.Apps.QrCodes {
                 shared = QrCode.encode_text (Payload.wifi (info), QrEcLevel.MEDIUM);
             } catch (QrEncodeError e) {
                 show_page ("create-home");
-                show_error (_("Could Not Share the Wi-Fi Network"), e.message);
+                show_error (_("Can't Share the Wi-Fi Network"), e.message);
                 return;
             }
             shared_info = info;
@@ -1915,7 +1915,7 @@ namespace Singularity.Apps.QrCodes {
         private void confirm_clear () {
             if (history.items.size == 0) return;
             var dlg = new ConfirmDialog ((Sit.Application) application, _("Clear History?"), "user-trash-symbolic",
-                ngettext ("The saved code is removed. This cannot be undone.", "All %d saved codes are removed. This cannot be undone.", history.items.size).printf (history.items.size),
+                ngettext ("The saved code is removed. This cannot be undone.", "Permanently deletes %d saved codes.", history.items.size).printf (history.items.size),
                 _("Clear"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.transient_for = this;
             dlg.modal = true;
