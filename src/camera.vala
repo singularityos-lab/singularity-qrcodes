@@ -16,7 +16,7 @@ namespace Singularity.Apps.QrCodes {
         public bool running { get; private set; }
         public string source_name { get; private set; default = ""; }
 
-        public signal void frame (Gdk.Texture texture);
+        public signal void frame (Sit.Texture texture);
         public signal void decoded (Gee.List<Decoded> codes);
         public signal void failed (string message);
 
@@ -183,7 +183,7 @@ namespace Singularity.Apps.QrCodes {
             return found;
         }
 
-        private static Gdk.Texture? to_texture (Gst.Sample sample) {
+        private static Sit.Texture? to_texture (Gst.Sample sample) {
             int w, h, stride;
             if (!sample_geometry (sample, out w, out h, out stride)) return null;
             var buffer = sample.get_buffer ();
@@ -192,7 +192,7 @@ namespace Singularity.Apps.QrCodes {
             var bytes = new Bytes (map.data);
             buffer.unmap (map);
             if (bytes.length < stride * h) return null;
-            return new Gdk.MemoryTexture (w, h, Gdk.MemoryFormat.R8G8B8A8, bytes, stride);
+            return new Sit.MemoryTexture (w, h, Sit.MemoryFormat.R8G8B8A8, bytes, stride);
         }
 
         public void stop () {

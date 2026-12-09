@@ -49,7 +49,7 @@ namespace Singularity.Apps.QrCodes {
             var info = new DesktopAppInfo (APP_ID + ".desktop");
             if (info == null) return;
             try {
-                info.launch_action ("share-wifi", Gdk.Display.get_default ().get_app_launch_context ());
+                info.launch_action ("share-wifi", Sit.Display.get_default ().get_app_launch_context ());
             } catch (Error e) {
                 warning ("qrcodes plugin: %s", e.message);
             }
@@ -164,7 +164,7 @@ namespace Singularity.Apps.QrCodes {
                 try {
                     var code = QrCode.encode_text (Payload.wifi (info), QrEcLevel.MEDIUM);
                     var bytes = new Bytes.take (Render.png_bytes (code, int.max (4, Render.module_for_size (code, 440))));
-                    picture.paintable = Gdk.Texture.from_bytes (bytes);
+                    picture.paintable = Sit.Texture.from_bytes (bytes);
                 } catch (Error e) {
                     fail (e.message);
                     return;

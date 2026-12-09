@@ -15,7 +15,7 @@ namespace Singularity.Apps.QrCodes {
             return {};
         }
 
-        public Decoded[] decode_texture (Gdk.Texture texture) {
+        public Decoded[] decode_texture (Sit.Texture texture) {
             return {};
         }
 

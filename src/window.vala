@@ -201,19 +201,19 @@ namespace Singularity.Apps.QrCodes {
         }
 
         private void install_drop () {
-            var drop = new DropTarget (Type.INVALID, Gdk.DragAction.COPY);
-            drop.set_gtypes ({ typeof (Gdk.FileList), typeof (Gdk.Texture) });
+            var drop = new DropTarget (Type.INVALID, Sit.DragAction.COPY);
+            drop.set_gtypes ({ typeof (Sit.FileList), typeof (Sit.Texture) });
             drop.drop.connect ((value, x, y) => {
                 if (!Scan.AVAILABLE) {
                     show_toast (_("Scanning is not available in this copy of QR Codes"));
                     return false;
                 }
-                if (value.holds (typeof (Gdk.Texture))) {
-                    scan_texture ((Gdk.Texture) value.get_object (), "image");
+                if (value.holds (typeof (Sit.Texture))) {
+                    scan_texture ((Sit.Texture) value.get_object (), "image");
                     return true;
                 }
-                if (value.holds (typeof (Gdk.FileList))) {
-                    var files = file_list (((Gdk.FileList) value.get_boxed ()).get_files ());
+                if (value.holds (typeof (Sit.FileList))) {
+                    var files = file_list (((Sit.FileList) value.get_boxed ()).get_files ());
                     if (files.size > 1) {
                         scan_batch (files);
                         return true;
@@ -291,13 +291,13 @@ namespace Singularity.Apps.QrCodes {
             wp.title = _("Scan a Code");
             wp.subtitle = _("Choose where the code is, or drop pictures anywhere in this window.");
             wp.is_section = true;
-            var ctrl = Gdk.ModifierType.CONTROL_MASK;
-            var ctrl_shift = ctrl | Gdk.ModifierType.SHIFT_MASK;
-            wp.add_action_with_caption ("camera-web", _("Camera"), _("Point your camera at the code"), accelerator_get_label (Gdk.Key.r, ctrl), () => start_camera ());
-            wp.add_action_with_caption ("image-x-generic", _("Image File"), _("Pick a picture that shows a code"), accelerator_get_label (Gdk.Key.o, ctrl), () => open_image ());
-            wp.add_action_with_caption ("applets-screenshooter", _("Screenshot"), _("Select the part of the screen with the code"), accelerator_get_label (Gdk.Key.r, ctrl_shift), () => scan_screenshot ());
-            wp.add_action_with_caption ("edit-paste", _("Clipboard"), _("Read a picture you copied"), accelerator_get_label (Gdk.Key.v, ctrl_shift), () => scan_clipboard ());
-            wp.add_action_with_caption ("folder-pictures", _("Several Images"), _("Read every code in many pictures at once and export the list"), accelerator_get_label (Gdk.Key.o, ctrl_shift), () => open_batch ());
+            var ctrl = Sit.ModifierType.CONTROL_MASK;
+            var ctrl_shift = ctrl | Sit.ModifierType.SHIFT_MASK;
+            wp.add_action_with_caption ("camera-web", _("Camera"), _("Point your camera at the code"), accelerator_get_label (Sit.Key.r, ctrl), () => start_camera ());
+            wp.add_action_with_caption ("image-x-generic", _("Image File"), _("Pick a picture that shows a code"), accelerator_get_label (Sit.Key.o, ctrl), () => open_image ());
+            wp.add_action_with_caption ("applets-screenshooter", _("Screenshot"), _("Select the part of the screen with the code"), accelerator_get_label (Sit.Key.r, ctrl_shift), () => scan_screenshot ());
+            wp.add_action_with_caption ("edit-paste", _("Clipboard"), _("Read a picture you copied"), accelerator_get_label (Sit.Key.v, ctrl_shift), () => scan_clipboard ());
+            wp.add_action_with_caption ("folder-pictures", _("Several Images"), _("Read every code in many pictures at once and export the list"), accelerator_get_label (Sit.Key.o, ctrl_shift), () => open_batch ());
             return wp;
         }
 
@@ -307,13 +307,13 @@ namespace Singularity.Apps.QrCodes {
             wp.title = _("Create a Code");
             wp.subtitle = _("Choose what the code holds. You can save it as a picture or copy it.");
             wp.is_section = true;
-            var ctrl = Gdk.ModifierType.CONTROL_MASK;
-            var ctrl_shift = ctrl | Gdk.ModifierType.SHIFT_MASK;
-            wp.add_action_with_caption ("network-wireless", _("Share Current Wi-Fi"), _("Show a code that lets guests join the network you use now"), accelerator_get_label (Gdk.Key.w, ctrl_shift), () => share_wifi ());
-            wp.add_action_with_caption ("text-x-generic", _("Text or Link"), _("Any text or a web address"), accelerator_get_label (Gdk.Key.n, ctrl), () => open_form ("text"));
+            var ctrl = Sit.ModifierType.CONTROL_MASK;
+            var ctrl_shift = ctrl | Sit.ModifierType.SHIFT_MASK;
+            wp.add_action_with_caption ("network-wireless", _("Share Current Wi-Fi"), _("Show a code that lets guests join the network you use now"), accelerator_get_label (Sit.Key.w, ctrl_shift), () => share_wifi ());
+            wp.add_action_with_caption ("text-x-generic", _("Text or Link"), _("Any text or a web address"), accelerator_get_label (Sit.Key.n, ctrl), () => open_form ("text"));
             wp.add_action ("network-wireless", _("Wi-Fi Network"), _("Type the name and password of a network"), () => open_form ("wifi"));
             wp.add_action ("x-office-addressbook", _("Contact Card"), _("Type a card or choose someone from Contacts"), () => open_form ("contact"));
-            wp.add_action_with_caption ("barcode", _("Barcode"), _("EAN-13, EAN-8, UPC-A or Code 128"), accelerator_get_label (Gdk.Key.b, ctrl), () => open_form ("barcode"));
+            wp.add_action_with_caption ("barcode", _("Barcode"), _("EAN-13, EAN-8, UPC-A or Code 128"), accelerator_get_label (Sit.Key.b, ctrl), () => open_form ("barcode"));
             return wp;
         }
 
@@ -897,7 +897,7 @@ namespace Singularity.Apps.QrCodes {
             if (!Scan.AVAILABLE) return;
             var clipboard = get_clipboard ();
             var formats = clipboard.get_formats ();
-            if (formats.contain_gtype (typeof (Gdk.Texture))) {
+            if (formats.contain_gtype (typeof (Sit.Texture))) {
                 clipboard.read_texture_async.begin (null, (o, res) => {
                     try {
                         var tex = clipboard.read_texture_async.end (res);
@@ -909,11 +909,11 @@ namespace Singularity.Apps.QrCodes {
                     }
                     show_toast (_("Couldn't read the picture in the clipboard"));
                 });
-            } else if (formats.contain_gtype (typeof (Gdk.FileList))) {
-                clipboard.read_value_async.begin (typeof (Gdk.FileList), Priority.DEFAULT, null, (o, res) => {
+            } else if (formats.contain_gtype (typeof (Sit.FileList))) {
+                clipboard.read_value_async.begin (typeof (Sit.FileList), Priority.DEFAULT, null, (o, res) => {
                     try {
                         var v = clipboard.read_value_async.end (res);
-                        var files = file_list (((Gdk.FileList) v.get_boxed ()).get_files ());
+                        var files = file_list (((Sit.FileList) v.get_boxed ()).get_files ());
                         if (files.size > 1) {
                             scan_batch (files);
                             return;
@@ -1085,7 +1085,7 @@ namespace Singularity.Apps.QrCodes {
             history.end_batch ();
         }
 
-        private void scan_texture (Gdk.Texture texture, string source) {
+        private void scan_texture (Sit.Texture texture, string source) {
             show_page ("busy");
             busy_page.description = "";
             busy_cancel.visible = false;
@@ -1453,9 +1453,9 @@ namespace Singularity.Apps.QrCodes {
                 info.note = c.field ("note") ?? "";
                 vcard = Payload.contact (info);
             }
-            string dir = Path.build_filename (Environment.get_user_cache_dir (), "singularity", "qrcodes");
+            string dir = GLib.Path.build_filename (Environment.get_user_cache_dir (), "singularity", "qrcodes");
             DirUtils.create_with_parents (dir, 0700);
-            string path = Path.build_filename (dir, "contact-%s.vcf".printf (new DateTime.now_local ().format ("%Y%m%d-%H%M%S")));
+            string path = GLib.Path.build_filename (dir, "contact-%s.vcf".printf (new DateTime.now_local ().format ("%Y%m%d-%H%M%S")));
             try {
                 FileUtils.set_contents (path, vcard);
             } catch (Error e) {
@@ -1669,7 +1669,7 @@ namespace Singularity.Apps.QrCodes {
                 try {
                     writer (path);
                     if (remember) remember_created ();
-                    show_toast (_("Saved %s").printf (Path.get_basename (path)));
+                    show_toast (_("Saved %s").printf (GLib.Path.get_basename (path)));
                 } catch (Error e) {
                     show_error (_("Can't Save the Code"), e.message);
                 }
@@ -1690,7 +1690,7 @@ namespace Singularity.Apps.QrCodes {
                 try {
                     var bytes = new Bytes.take (bar != null ? Render.barcode_png_bytes (bar, int.max (3, Render.barcode_module_for_width (bar, 768)))
                         : Render.png_bytes (code, int.max (8, Render.module_for_size (code, 768))));
-                    var tex = Gdk.Texture.from_bytes (bytes);
+                    var tex = Sit.Texture.from_bytes (bytes);
                     get_clipboard ().set_texture (tex);
                     remember_created ();
                     show_toast (_("Image copied"));
@@ -1724,7 +1724,7 @@ namespace Singularity.Apps.QrCodes {
                 del.clicked.connect (() => history.remove (entry.id));
                 row.add_suffix (del);
                 var right = new GestureClick ();
-                right.button = Gdk.BUTTON_SECONDARY;
+                right.button = Sit.BUTTON_SECONDARY;
                 right.pressed.connect ((n, x, y) => history_menu (row, entry, x, y));
                 row.add_controller (right);
                 var press = new GestureLongPress ();

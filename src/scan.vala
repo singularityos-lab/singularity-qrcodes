@@ -61,9 +61,9 @@ namespace Singularity.Apps.QrCodes {
             return decode_pixbuf (t ?? pixbuf);
         }
 
-        public Decoded[] decode_texture (Gdk.Texture texture) {
-            var downloader = new Gdk.TextureDownloader (texture);
-            downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+        public Decoded[] decode_texture (Sit.Texture texture) {
+            var downloader = new Sit.TextureDownloader (texture);
+            downloader.set_format (Sit.MemoryFormat.R8G8B8A8);
             size_t stride;
             var bytes = downloader.download_bytes (out stride);
             var pixbuf = new Gdk.Pixbuf.from_bytes (bytes, Gdk.Colorspace.RGB, true, 8, texture.width, texture.height, (int) stride);
