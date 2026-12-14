@@ -84,15 +84,6 @@ executable('singularity-qrcodes',
   install: true
 )
 
-plugin_dir = get_option('libdir') / 'singularity' / 'plugins' / 'qrcodes'
-shared_module('qrcodes',
-  core_sources + encoder_sources + files('src/network.vala', 'src/plugin/plugin.vala'),
-  dependencies: [gtk_dep, gee_dep, gio_dep, giounix_dep, cairo_dep, m_dep, libsingularity_dep, dependency('libpeas-2')],
-  install: true,
-  install_dir: plugin_dir
-)
-install_data('data/qrcodes.plugin', install_dir: plugin_dir)
-
 install_data('data/icons/hicolor/symbolic/apps/qrcodes-code-symbolic.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'symbolic' / 'apps'
 )

@@ -15,4 +15,3 @@ src/network.vala
 src/camera.vala
 src/scan-missing.vala
 src/search.vala
-src/plugin/plugin.vala
