@@ -1,0 +1,549 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.qr
+import sit
+import std.format
+import std.text
+
+fn flatButton(icon String, tooltip String) sit.Button {
+    const button = sit.NewButtonFromIconName(icon)
+    button.AddCssClass("flat")
+    button.SetValign(.Center)
+    button.SetTooltipText(tooltip)
+    button
+}
+
+fn pillButton(label String, suggested bool, $pressed fn() void) sit.Button {
+    const button = sit.NewButtonWithLabel(label)
+    button.AddCssClass("pill")
+    if suggested { button.AddCssClass("suggested-action") }
+    discard button.OnClicked($pressed)
+    button
+}
+
+fn emptyBox(box sit.Box) void {
+    while true {
+        const child = box.GetFirstChild() else { break }
+        box.Remove(child)
+    }
+}
+
+fn column() sit.Box {
+    const box = sit.NewBox(.Vertical, 18)
+    box.SetMarginStart(24)
+    box.SetMarginEnd(24)
+    box.SetMarginTop(12)
+    box.SetMarginBottom(32)
+    box.SetHexpand(true)
+    box.SetHalign(.Center)
+    box.SetSizeRequest(640, -1)
+    box
+}
+
+fn scroller(child sit.Widget) sit.ScrolledWindow {
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetChild(child)
+    sinty.ApplyViewEdge(scroll)
+    scroll
+}
+
+fn navRow(icon String, title String, subtitle String, $chosen fn() void) sinty.ActionRow {
+    const row = sinty.NewActionRow(title, subtitle)
+    row.SetIconName(icon)
+    row.Row.SetActivatable(true)
+    const arrow = sit.NewImageFromIconName("go-next-symbolic")
+    arrow.AddCssClass("dim-label")
+    row.AddSuffix(arrow)
+    row.OnActivated($chosen)
+    row
+}
+
+fn wrappedLabel(css String) sit.Label {
+    const label = sit.NewLabel("")
+    label.AddCssClass(css)
+    label.SetWrap(true)
+    label
+}
+
+fn startLabel(css String) sit.Label {
+    const label = wrappedLabel(css)
+    label.SetXalign(0.0)
+    label
+}
+
+fn spinner(size i32) sit.Spinner {
+    const wheel = sit.NewSpinner()
+    wheel.SetSpinning(true)
+    wheel.SetSizeRequest(size, size)
+    wheel
+}
+
+fn buttonBox() sit.Box {
+    const box = sit.NewBox(.Horizontal, 12)
+    box.SetHalign(.Center)
+    box
+}
+
+fn section(title String, subtitle String) sinty.WelcomePage {
+    const page = sinty.NewWelcomePage(appId(), title, subtitle)
+    page.SetSection(true)
+    page
+}
+
+fn welcomePage(window QrWindow) sinty.WelcomePage {
+    const scans = ScanAvailable()
+    const page = sinty.NewWelcomePage(appId(), Tr("QR Codes"), if scans {
+        Tr("Scan QR codes and barcodes with your camera or from pictures, and create your own.")
+    } else {
+        Tr("Create QR codes for links, Wi-Fi networks and contacts, and barcodes for products.")
+    })
+    if scans {
+        page.AddAction("camera-web", Tr("Scan with Camera"), Tr("Point your camera at a QR code or a barcode"), fn() void capture(window) {
+            startCamera(window)
+        })
+        page.AddAction("image-x-generic", Tr("Scan an Image"), Tr("Read the codes in a picture or a screenshot"), fn() void capture(window) {
+            openImage(window)
+        })
+    }
+    page.AddAction("text-x-generic", Tr("Create a Code"),
+        Tr("Turn text, a link, a Wi-Fi network or a contact into a QR code, or make a barcode"),
+        fn() void capture(window) { showPage(window, "create-home") })
+    if historyCount() > 0 {
+        page.AddAction("document-open-recent", Tr("History"), Tr("Codes you scanned or created before"), fn() void capture(window) {
+            showPage(window, "history")
+        })
+    }
+    if !scans {
+        const note = wrappedLabel("dim-label")
+        note.SetLabel(Tr("Scanning unavailable: built without ZBar."))
+        note.SetMaxWidthChars(50)
+        note.SetJustify(.Center)
+        page.SetExtraWidget(.Some(note.AsWidget()))
+    }
+    page
+}
+
+fn scanPage(window QrWindow) sinty.WelcomePage {
+    const page = section(Tr("Scan a Code"), Tr("Choose where the code is, or drop pictures anywhere in this window."))
+    page.AddActionWithCaption("camera-web", Tr("Camera"), Tr("Point your camera at the code"), sinty.AcceleratorLabel("<Control>r"),
+        fn() void capture(window) { startCamera(window) })
+    page.AddActionWithCaption("image-x-generic", Tr("Image File"), Tr("Pick a picture that shows a code"), sinty.AcceleratorLabel("<Control>o"),
+        fn() void capture(window) { openImage(window) })
+    page.AddActionWithCaption("applets-screenshooter", Tr("Screenshot"), Tr("Select the part of the screen with the code"),
+        sinty.AcceleratorLabel("<Control><Shift>r"), fn() void capture(window) { ScanScreenshot(window) })
+    page.AddActionWithCaption("edit-paste", Tr("Clipboard"), Tr("Read a picture you copied"), sinty.AcceleratorLabel("<Control><Shift>v"),
+        fn() void capture(window) { scanClipboard(window) })
+    page.AddActionWithCaption("folder-pictures", Tr("Several Images"), Tr("Read every code in many pictures at once and export the list"),
+        sinty.AcceleratorLabel("<Control><Shift>o"), fn() void capture(window) { openBatch(window) })
+    page
+}
+
+fn noScanPage(window QrWindow) sinty.StatusPage {
+    const page = sinty.NewStatusPage("dialog-warning", Tr("Scanning Is Not Available"),
+        Tr("Built without ZBar: scanning is unavailable, creating works."))
+    const make = pillButton(Tr("Create a Code"), true, fn() void capture(window) { showPage(window, "create-home") })
+    make.SetHalign(.Center)
+    page.SetChild(.Some(make.AsWidget()))
+    page
+}
+
+fn createHomePage(window QrWindow) sinty.WelcomePage {
+    const page = section(Tr("Create a Code"), Tr("Choose what the code holds. You can save it as a picture or copy it."))
+    page.AddActionWithCaption("network-wireless", Tr("Share Current Wi-Fi"),
+        Tr("Show a code that lets guests join the network you use now"), sinty.AcceleratorLabel("<Control><Shift>w"),
+        fn() void capture(window) { shareWifi(window) })
+    page.AddActionWithCaption("text-x-generic", Tr("Text or Link"), Tr("Any text or a web address"), sinty.AcceleratorLabel("<Control>n"),
+        fn() void capture(window) { openForm(window, "text") })
+    page.AddAction("network-wireless", Tr("Wi-Fi Network"), Tr("Type the name and password of a network"), fn() void capture(window) {
+        openForm(window, "wifi")
+    })
+    page.AddAction("x-office-addressbook", Tr("Contact Card"), Tr("Type a card or choose someone from Contacts"), fn() void capture(window) {
+        openForm(window, "contact")
+    })
+    page.AddActionWithCaption("barcode", Tr("Barcode"), Tr("EAN-13, EAN-8, UPC-A or Code 128"), sinty.AcceleratorLabel("<Control>b"),
+        fn() void capture(window) { openForm(window, "barcode") })
+    page
+}
+
+fn buildCamera(window QrWindow) void {
+    const pages = window.cameraStack
+    pages.SetTransitionType(.Crossfade)
+    const starting = sit.NewBox(.Vertical, 12)
+    starting.SetValign(.Center)
+    starting.SetHalign(.Center)
+    starting.Append(spinner(32))
+    const wait = sit.NewLabel(Tr("Starting the camera…"))
+    wait.AddCssClass("dim-label")
+    starting.Append(wait)
+    discard pages.AddNamed(starting, "starting")
+
+    const live = sit.NewOverlay()
+    live.AddCssClass("qrcodes-stage")
+    window.cameraPicture.SetContentFit(.Contain)
+    window.cameraPicture.SetHexpand(true)
+    window.cameraPicture.SetVexpand(true)
+    sit.UpdateAccessibleText(window.cameraPicture, .Label, Tr("Camera preview"))
+    live.SetChild(window.cameraPicture)
+    const hint = sit.NewLabel(Tr("Point the camera at a QR code"))
+    hint.AddCssClass("qrcodes-hint")
+    hint.SetHalign(.Center)
+    hint.SetValign(.End)
+    hint.SetMarginBottom(28)
+    hint.SetCanTarget(false)
+    live.AddOverlay(hint)
+    discard pages.AddNamed(live, "live")
+
+    const box = buttonBox()
+    box.Append(pillButton(Tr("Try Again"), true, fn() void capture(window) { startCamera(window) }))
+    box.Append(pillButton(Tr("Scan an Image"), false, fn() void capture(window) { openImage(window) }))
+    window.cameraError.SetChild(.Some(box.AsWidget()))
+    discard pages.AddNamed(window.cameraError.Root, "error")
+}
+
+fn buildBusy(window QrWindow) void {
+    const box = sit.NewBox(.Vertical, 18)
+    const wheel = spinner(24)
+    wheel.SetHalign(.Center)
+    box.Append(wheel)
+    window.busyCancel.AddCssClass("pill")
+    window.busyCancel.SetHalign(.Center)
+    window.busyCancel.SetVisible(false)
+    discard window.busyCancel.OnClicked(fn() void capture(window) { stopBatch(window) })
+    box.Append(window.busyCancel)
+    window.busyPage.SetChild(.Some(box.AsWidget()))
+}
+
+fn buildNocode(window QrWindow) void {
+    const box = buttonBox()
+    box.Append(pillButton(Tr("Try Another Image"), true, fn() void capture(window) { openImage(window) }))
+    box.Append(pillButton(Tr("Use the Camera"), false, fn() void capture(window) { startCamera(window) }))
+    window.nocodePage.SetChild(.Some(box.AsWidget()))
+}
+
+fn resultHeader(window QrWindow) sit.Box {
+    const header = sit.NewBox(.Horizontal, 24)
+    const words = sit.NewBox(.Vertical, 8)
+    words.SetHexpand(true)
+    words.SetValign(.Center)
+    const kind = sit.NewBox(.Horizontal, 8)
+    window.resultIcon.SetPixelSize(16)
+    window.resultIcon.AddCssClass("dim-label")
+    kind.Append(window.resultIcon)
+    window.resultKind.AddCssClass("dim-label")
+    window.resultKind.SetXalign(0.0)
+    kind.Append(window.resultKind)
+    words.Append(kind)
+    window.resultTitle.SetWrapMode(.WordChar)
+    window.resultTitle.SetSelectable(true)
+    words.Append(window.resultTitle)
+    window.resultActions.SetMarginTop(8)
+    words.Append(window.resultActions)
+    header.Append(words)
+    window.resultCode.Area.AddCssClass("qrcodes-code")
+    window.resultCode.Area.SetValign(.Center)
+    header.Append(window.resultCode.Area)
+    header
+}
+
+fn resultPage(window QrWindow) sit.ScrolledWindow {
+    const box = column()
+    const back = sit.NewBox(.Horizontal, 6)
+    back.Append(sit.NewImageFromIconName("go-previous-symbolic"))
+    back.Append(sit.NewLabel(Tr("All Codes")))
+    window.resultBack.SetChild(back)
+    window.resultBack.AddCssClass("flat")
+    window.resultBack.SetHalign(.Start)
+    window.resultBack.SetVisible(false)
+    discard window.resultBack.OnClicked(fn() void capture(window) { showPage(window, "codes") })
+    box.Append(window.resultBack)
+    box.Append(resultHeader(window))
+    box.Append(window.resultDetails.Root)
+
+    const raw = sinty.NewPreferencesGroup(Tr("Content"))
+    raw.SetDescription(Tr("Exactly what the code holds"))
+    const words = window.resultRaw
+    words.SetWrapMode(.WordChar)
+    words.SetSelectable(true)
+    words.SetMarginTop(12)
+    words.SetMarginBottom(12)
+    words.SetMarginStart(12)
+    words.SetMarginEnd(12)
+    const row = sit.NewListBoxRow()
+    row.SetActivatable(false)
+    row.SetChild(words)
+    raw.AddRow(row)
+    const copy = sit.NewButtonFromIconName("edit-copy-symbolic")
+    copy.AddCssClass("flat")
+    copy.SetTooltipText(Tr("Copy"))
+    discard copy.OnClicked(fn() void capture(window) { copyCurrent(window) })
+    raw.AddHeaderSuffix(copy)
+    box.Append(raw.Root)
+    scroller(box)
+}
+
+fn codesPage(window QrWindow) sit.ScrolledWindow {
+    const box = column()
+    const head = sit.NewBox(.Vertical, 4)
+    head.Append(window.codesTitle)
+    head.Append(window.codesSubtitle)
+    box.Append(head)
+    box.Append(window.codesGroups)
+    scroller(box)
+}
+
+fn sharePage(window QrWindow) sit.ScrolledWindow {
+    const box = sit.NewBox(.Vertical, 16)
+    box.SetValign(.Center)
+    box.SetHalign(.Center)
+    box.SetMarginTop(24)
+    box.SetMarginBottom(32)
+    box.SetMarginStart(24)
+    box.SetMarginEnd(24)
+    window.shareCode.Area.AddCssClass("qrcodes-code")
+    window.shareCode.Area.SetHalign(.Center)
+    box.Append(window.shareCode.Area)
+    window.shareName.SetWrapMode(.WordChar)
+    window.shareName.SetJustify(.Center)
+    window.shareName.SetSelectable(true)
+    window.shareName.SetMaxWidthChars(30)
+    box.Append(window.shareName)
+    window.shareDetail.SetJustify(.Center)
+    window.shareDetail.SetMaxWidthChars(44)
+    box.Append(window.shareDetail)
+
+    const group = sinty.NewPreferencesGroup("")
+    group.Root.SetSizeRequest(360, -1)
+    window.sharePassword.Row.SetActivatable(false)
+    discard window.shareReveal.OnClicked(fn() void capture(window) {
+        const info = sharedNetwork(window) else { return }
+        toggleSecret(window.sharePassword, window.shareReveal, info.Password)
+    })
+    window.sharePassword.AddSuffix(window.shareReveal)
+    const copy = flatButton("edit-copy-symbolic", Tr("Copy Password"))
+    discard copy.OnClicked(fn() void capture(window) {
+        const info = sharedNetwork(window) else { return }
+        copyText(window, info.Password, Tr("Password copied"))
+    })
+    window.sharePassword.AddSuffix(copy)
+    group.AddRow(window.sharePassword.Row)
+    box.Append(group.Root)
+
+    const buttons = buttonBox()
+    buttons.Append(pillButton(Tr("Save"), true, fn() void capture(window) { savePicture(window) }))
+    buttons.Append(pillButton(Tr("Copy"), false, fn() void capture(window) { copyCurrent(window) }))
+    box.Append(buttons)
+    scroller(box)
+}
+
+fn buildHistory(window QrWindow) void {
+    const empty = sinty.NewWelcomePage("document-open-recent", Tr("No History Yet"), Tr("No codes yet."))
+    empty.SetSection(true)
+    if ScanAvailable() {
+        empty.AddAction("camera-web", Tr("Scan a Code"), Tr("With the camera, from an image or from the screen"), fn() void capture(window) {
+            showPage(window, "scan")
+        })
+    }
+    empty.AddAction("barcode", Tr("Create a Code"), Tr("For a link, a text, a Wi-Fi network or a contact"), fn() void capture(window) {
+        showPage(window, "create-home")
+    })
+    discard window.historyStack.AddNamed(empty.Root, "empty")
+    const box = column()
+    window.historyError.SetVisible(false)
+    box.Append(window.historyError)
+    window.historyGroup.SetDescription(i18n.Fill1(Tr("The last %d codes you scanned or created"), format.I32(HistoryLimit())))
+    const clear = sit.NewButtonWithLabel(Tr("Clear"))
+    discard clear.OnClicked(fn() void capture(window) { confirmClear(window) })
+    window.historyGroup.AddHeaderSuffix(clear)
+    box.Append(window.historyGroup.Root)
+    discard window.historyStack.AddNamed(scroller(box), "list")
+}
+
+fn addPages(window QrWindow) void {
+    const stack = window.stack
+    stack.SetTransitionType(.Crossfade)
+    stack.SetHhomogeneous(false)
+    buildCamera(window)
+    buildBusy(window)
+    buildNocode(window)
+    buildHistory(window)
+    discard stack.AddNamed(welcomePage(window).Root, "welcome")
+    if ScanAvailable() {
+        discard stack.AddNamed(scanPage(window).Root, "scan")
+    } else {
+        discard stack.AddNamed(noScanPage(window).Root, "scan")
+    }
+    discard stack.AddNamed(window.cameraStack, "camera")
+    discard stack.AddNamed(window.busyPage.Root, "busy")
+    discard stack.AddNamed(window.nocodePage.Root, "nocode")
+    discard stack.AddNamed(resultPage(window), "result")
+    discard stack.AddNamed(codesPage(window), "codes")
+    discard stack.AddNamed(createHomePage(window).Root, "create-home")
+    discard stack.AddNamed(CreatePage(window.form), "create")
+    discard stack.AddNamed(sharePage(window), "share")
+    discard stack.AddNamed(window.historyStack, "history")
+}
+
+fn command(window QrWindow, name String, enabled bool, $run fn(QrWindow) void) void {
+    window.app.AddCommand(name, fn() void capture(window, $run) { run(window) })
+    window.app.EnableCommand(name, enabled)
+}
+
+fn addCommands(window QrWindow) void {
+    const scans = ScanAvailable()
+    command(window, "scan-camera", scans, startCamera)
+    command(window, "scan-image", scans, openImage)
+    command(window, "scan-screenshot", scans, ScanScreenshot)
+    command(window, "scan-clipboard", scans, scanClipboard)
+    command(window, "save-png", false, savePicture)
+    command(window, "save-svg", false, saveDrawing)
+    command(window, "copy", false, copyCurrent)
+    command(window, "clear-history", historyCount() > 0, confirmClear)
+    command(window, "show-scan", true, fn(shown QrWindow) void { showPage(shown, "scan") })
+    command(window, "show-create", true, fn(shown QrWindow) void { showPage(shown, "create-home") })
+    command(window, "new-text", true, fn(shown QrWindow) void { openForm(shown, "text") })
+    command(window, "new-barcode", true, fn(shown QrWindow) void { openForm(shown, "barcode") })
+    command(window, "share-wifi", true, shareWifi)
+    command(window, "choose-contact", true, chooseContact)
+    command(window, "scan-batch", scans, openBatch)
+    command(window, "export-csv", false, exportCsv)
+    command(window, "show-history", true, fn(shown QrWindow) void { showPage(shown, "history") })
+    command(window, "scan-again", false, scanAgain)
+    command(window, "close", true, fn(shown QrWindow) void { shown.app.Window.Close() })
+}
+
+fn installDrop(window QrWindow) void {
+    const target = sit.NewDropTarget(sit.ContentTypeFileList(), sit.DragActionCopy())
+    target.SetGtypes([sit.ContentTypeFileList(), sit.ContentTypeTexture()])
+    discard target.OnDrop(fn(value sit.ContentValue, x f64, y f64) bool capture(window) {
+        discard x
+        discard y
+        dropped(window, value)
+    })
+    window.app.Window.AddController(target)
+}
+
+fn dropped(window QrWindow, value sit.ContentValue) bool {
+    if !ScanAvailable() {
+        showToast(window, Tr("Scanning is not available in this copy of QR Codes"))
+        return false
+    }
+    if value.Holds(sit.ContentTypeTexture()) {
+        const picture = value.Image else { return false }
+        scanTexture(window, picture, "image")
+        return true
+    }
+    if !value.Holds(sit.ContentTypeFileList()) return false
+    const files = localFiles(value.Uris)
+    if files.Len() == 0 return false
+    ScanFiles(window, files)
+    true
+}
+
+fn addSidebarRow(window QrWindow, sidebar sinty.AppSidebar, id String, icon String, title String) void {
+    const row = sinty.NewSidebarRow(icon, title)
+    const page = text.Copy(id)
+    discard row.Button.OnClicked(fn() void capture(window, $page) { showPage(window, page) })
+    if id == "scan" && !ScanAvailable() { row.Button.SetTooltipText(Tr("Scanning is not available")) }
+    editState(window.app.Window, fn(&state windowState) void capture(row, id) { state.rows.Set(text.Copy(id), row) })
+    sidebar.Content.Append(row.Button)
+}
+
+fn emptyState() windowState {
+    windowState {
+        window = .None rows = col.NewMap<sinty.SidebarRow>() current = .None fromHistory = false lastSource = ""
+        groups = col.NewVec<ScanGroup>() note = "" shared = .None sharedInfo = .None level = qr.Level.Medium
+        created = .None createdBar = .None createdText = "" update = 0 batch = 0 stopped = 0
+    }
+}
+
+/// Opens a window of QR Codes, not shown yet.
+fn NewQrWindow(host sinty.AppHost) QrWindow {
+    const app = host.NewWindow(Tr("QR Codes"), 1000, 720)
+    const key = stateKey(app.Window)
+    windowStates.Edit(fn(&all col.Map<windowState>) void capture(key) { all.Set(key, emptyState()) })
+    const form = NewCreateForm()
+    const switcher = sinty.NewBubbleSwitcher()
+    switcher.SetStack(form.kinds)
+    app.AddBubbleWidget(switcher.Root)
+    const window = QrWindow {
+        app = app
+        stack = sit.NewStack()
+        copyBubble = bubble(app, "edit-copy-symbolic", Tr("Copy (Ctrl+Shift+C)"), copyCurrent)
+        againBubble = bubble(app, "view-refresh-symbolic", Tr("Scan Again"), scanAgain)
+        pngBubble = bubble(app, "document-save-symbolic", Tr("Save as PNG (Ctrl+S)"), savePicture)
+        svgBubble = bubble(app, "document-save-as-symbolic", Tr("Save as SVG (Ctrl+Shift+S)"), saveDrawing)
+        clearBubble = bubble(app, "user-trash-symbolic", Tr("Clear History"), confirmClear)
+        csvBubble = bubble(app, "x-office-spreadsheet-symbolic", Tr("Export as CSV (Ctrl+E)"), exportCsv)
+        cameraStack = sit.NewStack()
+        cameraPicture = sit.NewPicture()
+        cameraError = sinty.NewStatusPage("camera-web-symbolic", Tr("Camera Not Available"), "")
+        busyPage = sinty.NewStatusPage("image-x-generic-symbolic", Tr("Looking for a Code…"), "")
+        busyCancel = sit.NewButtonWithLabel(Tr("Stop"))
+        nocodePage = sinty.NewStatusPage("image-missing-symbolic", Tr("No Code Found"), "")
+        resultTitle = startLabel("title-2")
+        resultIcon = sit.NewImage()
+        resultKind = sit.NewLabel("")
+        resultCode = NewCodeView(148)
+        resultActions = sit.NewBox(.Horizontal, 8)
+        resultBack = sit.NewButton()
+        resultDetails = sinty.NewPreferencesGroup("")
+        resultRaw = startLabel("qrcodes-mono")
+        codesTitle = startLabel("title-2")
+        codesSubtitle = startLabel("dim-label")
+        codesGroups = sit.NewBox(.Vertical, 18)
+        shareCode = NewCodeView(360)
+        shareName = wrappedLabel("title-1")
+        shareDetail = wrappedLabel("dim-label")
+        sharePassword = sinty.NewActionRow(Tr("Password"), "")
+        shareReveal = flatButton("view-reveal-symbolic", Tr("Show"))
+        kindSwitcher = switcher
+        form = form
+        historyGroup = sinty.NewPreferencesGroup(Tr("History"))
+        historyStack = sit.NewStack()
+        historyError = startLabel("error")
+    }
+    editState(app.Window, fn(&state windowState) void capture(window) { state.window = .Some(window) })
+    const sidebar = sinty.NewAppSidebar(200)
+    addSidebarRow(window, sidebar, "scan", "camera-photo-symbolic", Tr("Scan"))
+    addSidebarRow(window, sidebar, "create-home", "document-new-symbolic", Tr("Create"))
+    addSidebarRow(window, sidebar, "history", "document-open-recent-symbolic", Tr("History"))
+    app.SetSidebar(sidebar.Root)
+    addPages(window)
+    const overlay = sit.NewOverlay()
+    overlay.SetChild(window.stack)
+    app.SetContent(overlay)
+    ConnectForm(window)
+    addCommands(window)
+    installDrop(window)
+    const listener = OnHistoryChanged(fn() void capture(window) { fillHistory(window) })
+    discard app.Window.OnDestroy(fn() void capture(app, listener) {
+        if CameraRunning() { StopCamera() }
+        DisconnectHistory(listener)
+        dropState(app.Window)
+    })
+    fillHistory(window)
+    if historyProblem() != "" { showToast(window, Tr("Couldn't read the history.")) }
+    showPage(window, "welcome")
+    window
+}
+
+fn dropState(window sit.Window) void {
+    const key = stateKey(window)
+    windowStates.Edit(fn(&all col.Map<windowState>) void capture(key) {
+        discard all.Edit(key, fn(&state windowState) void {
+            if state.update != 0 { discard sit.RemoveSource(state.update) }
+        })
+        discard all.Remove(key)
+    })
+}
+
+fn bubble(app sinty.AppWindow, icon String, tooltip String, $pressed fn(QrWindow) void) sit.Button {
+    app.AddBubbleIcon(icon, tooltip, fn() void capture(app, $pressed) {
+        const window = FindQrWindow(app.Window) else { return }
+        pressed(window)
+    })
+}

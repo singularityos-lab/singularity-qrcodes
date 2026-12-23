@@ -1,0 +1,264 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sit.gio
+import std.text
+import texts
+
+/// One card of the address book.
+struct ContactCard implements col.Cloner<ContactCard> {
+    Uid String
+    Name String
+    Org String
+    Note String
+    Source String
+    Phones texts.List
+    Emails texts.List
+    Urls texts.List
+    Addresses texts.List
+
+    fn Clone(self) ContactCard {
+        ContactCard {
+            Uid = text.Copy(self.Uid)
+            Name = text.Copy(self.Name)
+            Org = text.Copy(self.Org)
+            Note = text.Copy(self.Note)
+            Source = text.Copy(self.Source)
+            Phones = self.Phones.Copy()
+            Emails = self.Emails.Copy()
+            Urls = self.Urls.Copy()
+            Addresses = self.Addresses.Copy()
+        }
+    }
+
+    fn DisplayName(self) String {
+        if self.Name != "" return text.Copy(self.Name)
+        if self.Org != "" return text.Copy(self.Org)
+        if self.Emails.Len() > 0 return self.Emails.At(0)
+        firstText(self.Phones)
+    }
+
+    fn Detail(self) String {
+        var parts = texts.NewList()
+        if self.Emails.Len() > 0 { parts.Append(self.Emails.At(0)) }
+        if self.Phones.Len() > 0 { parts.Append(self.Phones.At(0)) }
+        if parts.Len() == 0 && self.Org != "" && self.Name != "" { parts.Append(text.Copy(self.Org)) }
+        texts.Join(parts, ", ")
+    }
+
+    fn Matches(self, query String) bool {
+        const wanted = gio.Utf8Casefold(texts.TrimSpace(query))
+        if wanted == "" return true
+        if foldedContains(self.Name, wanted) || foldedContains(self.Org, wanted) return true
+        var index = 0
+        while index < self.Emails.Len() {
+            if foldedContains(self.Emails.At(index), wanted) return true
+            index += 1
+        }
+        const digits = texts.Replace(wanted, " ", "")
+        index = 0
+        while index < self.Phones.Len() {
+            if text.Contains(texts.Replace(self.Phones.At(index), " ", ""), digits) return true
+            index += 1
+        }
+        false
+    }
+
+    fn ToInfo(self) ContactInfo {
+        ContactInfo {
+            Name = text.Copy(self.Name)
+            Org = text.Copy(self.Org)
+            Phone = firstText(self.Phones)
+            Email = firstText(self.Emails)
+            Url = firstText(self.Urls)
+            Address = firstText(self.Addresses)
+            Note = text.Copy(self.Note)
+        }
+    }
+}
+
+fn firstText(list texts.List) String {
+    if list.Len() == 0 return ""
+    list.At(0)
+}
+
+fn foldedContains(value String, wanted String) bool { text.Contains(gio.Utf8Casefold(value), wanted) }
+
+fn newContactCard(source String) ContactCard {
+    ContactCard {
+        Uid = ""
+        Name = ""
+        Org = ""
+        Note = ""
+        Source = text.Copy(source)
+        Phones = texts.NewList()
+        Emails = texts.NewList()
+        Urls = texts.NewList()
+        Addresses = texts.NewList()
+    }
+}
+
+/// The contacts kept on this computer.
+fn LocalContactsDir() String { gio.BuildFilename3(gio.XdgUserDataDir(), "singularity", "contacts") }
+
+/// The contacts mirrored from the online accounts.
+fn SyncedContactsDir() String { gio.BuildFilename(gio.XdgUserCacheDir(), "singularity-contacts") }
+
+fn unfold(source String) texts.List {
+    var lines = texts.NewList()
+    var current = ""
+    var have = false
+    const raw = texts.Split(PlainLines(source), 10)
+    var index = 0
+    while index < raw.Len() {
+        const line = raw.At(index)
+        index += 1
+        if have && (text.StartsWith(line, " ") || text.StartsWith(line, "\t")) {
+            current = current + After(line, 1)
+            continue
+        }
+        if have { lines.Append(text.Copy(current)) }
+        current = $line
+        have = true
+    }
+    if have { lines.Append($current) }
+    lines
+}
+
+fn joinParts(value String, separator String) String {
+    var kept = texts.NewList()
+    const parts = SplitEscaped(value, 59)
+    var index = 0
+    while index < parts.Len() {
+        const part = texts.TrimSpace(VcardUnescape(parts.At(index)))
+        if part != "" { kept.Append($part) }
+        index += 1
+    }
+    texts.Join(kept, separator)
+}
+
+fn addUnique(&list texts.List, value String) void {
+    const kept = texts.TrimSpace(value)
+    if kept != "" && !list.Contains(kept) { list.Append($kept) }
+}
+
+fn plainValue(value String) String { texts.TrimSpace(VcardUnescape(value)) }
+
+fn propertyOf(head String) String {
+    const name = gio.Utf8Strup(texts.Split(head, 59).At(0))
+    const parts = texts.Split(name, 46)
+    parts.At(parts.Len() - 1)
+}
+
+/// The names of a card read from its structured name line.
+struct nameParts {
+    family String
+    given String
+}
+
+fn withoutScheme(value String, scheme String, compared String) String {
+    if text.StartsWith(compared, scheme) return After(value, SizeOf(scheme))
+    text.Copy(value)
+}
+
+fn readProperty(&card ContactCard, &names nameParts, name String, value String) void {
+    if name == "UID" { card.Uid = plainValue(value) }
+    if name == "FN" { card.Name = plainValue(value) }
+    if name == "N" {
+        const parts = SplitEscaped(value, 59)
+        names.family = if parts.Len() > 0 { plainValue(parts.At(0)) } else { "" }
+        names.given = if parts.Len() > 1 { plainValue(parts.At(1)) } else { "" }
+    }
+    if name == "ORG" { card.Org = joinParts(value, " ") }
+    if name == "NOTE" { card.Note = plainValue(value) }
+    if name == "TEL" {
+        const number = VcardUnescape(value)
+        addUnique(&card.Phones, withoutScheme(number, "tel:", number))
+    }
+    if name == "EMAIL" {
+        const mail = VcardUnescape(value)
+        addUnique(&card.Emails, withoutScheme(mail, "mailto:", gio.Utf8Strdown(mail)))
+    }
+    if name == "URL" { addUnique(&card.Urls, VcardUnescape(value)) }
+    if name == "ADR" { addUnique(&card.Addresses, joinParts(value, ", ")) }
+}
+
+/// The cards of a vCard file.
+fn ParseContacts(input String, source String) col.Vec<ContactCard> {
+    var cards = col.NewVec<ContactCard>()
+    var card = newContactCard(source)
+    var open = false
+    var names = nameParts { family = "" given = "" }
+    const lines = unfold(input)
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        const colon = IndexOf(line, ":")
+        if colon <= 0 continue
+        const value = After(line, colon + 1)
+        const name = propertyOf(Piece(line, 0, colon))
+        if name == "BEGIN" && gio.Utf8Strup(texts.TrimSpace(value)) == "VCARD" {
+            card = newContactCard(source)
+            open = true
+            names = nameParts { family = "" given = "" }
+            continue
+        }
+        if !open continue
+        if name == "END" {
+            if card.Name == "" { card.Name = texts.TrimSpace(names.given + " " + names.family) }
+            if card.DisplayName() != "" { cards.Push(card.Clone()) }
+            open = false
+            continue
+        }
+        readProperty(&card, &names, name, value)
+    }
+    cards
+}
+
+/// The cards of every vCard file in a folder.
+fn ReadContactsDir(folder String, source String) col.Vec<ContactCard> {
+    var cards = col.NewVec<ContactCard>()
+    const names = sinty.FolderNames(folder)
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.EndsWith(gio.Utf8Strdown(name), ".vcf") continue
+        const contents = sinty.TryReadTextFile(gio.BuildFilename(folder, name)) else { continue }
+        ParseContacts(contents, source).Each(fn(at i32, card ContactCard) void capture(&cards) {
+            discard at
+            cards.Push(card.Clone())
+        })
+    }
+    cards
+}
+
+fn compareSources(left String, right String) i32 {
+    text.Compare(left, right)
+}
+
+/// The contacts of this computer and of the online accounts, sorted by name.
+fn ReadAllContacts(local String, synced String) col.Vec<ContactCard> {
+    var cards = ReadContactsDir(local, Tr("On This Computer"))
+    var seen = texts.NewList()
+    cards.Each(fn(at i32, card ContactCard) void capture(&seen) {
+        discard at
+        if card.Uid != "" { seen.Append(text.Copy(card.Uid)) }
+    })
+    ReadContactsDir(synced, Tr("Online Account")).Each(fn(at i32, card ContactCard) void capture(&seen, &cards) {
+        discard at
+        if card.Uid != "" {
+            if seen.Contains(card.Uid) return
+            seen.Append(text.Copy(card.Uid))
+        }
+        cards.Push(card.Clone())
+    })
+    cards.Sort(fn(left ContactCard, right ContactCard) i32 {
+        const order = gio.Utf8Collate(gio.Utf8Casefold(left.DisplayName()), gio.Utf8Casefold(right.DisplayName()))
+        if order != 0 return order
+        compareSources(left.Source, right.Source)
+    })
+    cards
+}

@@ -1,0 +1,193 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sit.gio
+import std.bytes
+import std.format
+import std.text
+
+fn historyFolder() String {
+    const folder = gio.BuildFilename(gio.GetTmpDir(), "qrcodes-history-" + gio.UuidStringRandom())
+    expect(sinty.MakePrivateFolder(folder))
+    folder
+}
+
+fn entryAt(history History, index i32) HistoryEntry {
+    const entry = col.At<HistoryEntry>(history.Items, index)
+    entry.Clone()
+}
+
+fn writeFile(file String, content String) void {
+    gio.FileSetContents(file, bytes.FromText(content)) else { panic("cannot write " + file) }
+}
+
+fn finish(folder String, file String) void {
+    discard sinty.RemoveFile(file)
+    discard gio.Rmdir(folder)
+}
+
+test "history round trip" {
+    const folder = historyFolder()
+    const file = folder + "/round.json"
+    var history = OpenHistory(file)
+    expect(history.Items.Len() == 0)
+    expect(history.LoadError == "")
+    discard history.Add(.Scanned, "https://example.org", "camera", 1000, "qr")
+    discard history.Add(.Generated, "WIFI:T:WPA;S:Home;P:x;;", "create", 2000, "qr")
+    discard history.Add(.Scanned, "line one\nline \"two\" ☕", "clipboard", 3000, "qr")
+    const again = OpenHistory(file)
+    expect(again.LoadError == "")
+    expect(again.Items.Len() == 3)
+    expect(entryAt(again, 0).Text == "line one\nline \"two\" ☕")
+    expect(entryAt(again, 0).Source == "clipboard")
+    expect(entryAt(again, 0).Time == 3000)
+    expect(entryAt(again, 1).From.Id() == Origin.Generated.Id())
+    expect(entryAt(again, 1).Id == entryAt(history, 1).Id)
+    expect(entryAt(again, 2).Text == "https://example.org")
+    finish(folder, file)
+}
+
+test "history keeps one entry a text" {
+    const folder = historyFolder()
+    const file = folder + "/dedupe.json"
+    var history = OpenHistory(file)
+    discard history.Add(.Scanned, "a", "image", 1, "qr")
+    discard history.Add(.Scanned, "b", "image", 2, "qr")
+    discard history.Add(.Scanned, "a", "camera", 3, "qr")
+    expect(history.Items.Len() == 2)
+    expect(entryAt(history, 0).Text == "a")
+    expect(entryAt(history, 0).Source == "camera")
+    discard history.Add(.Generated, "a", "create", 4, "qr")
+    expect(history.Items.Len() == 3)
+    finish(folder, file)
+}
+
+test "history limit" {
+    const folder = historyFolder()
+    const file = folder + "/limit.json"
+    var history = OpenHistory(file)
+    var number = 0
+    while number < HistoryLimit() + 25 {
+        discard history.Add(.Scanned, "code " + format.I32(number), "image", i64.From(number), "qr")
+        number += 1
+    }
+    expect(history.Items.Len() == HistoryLimit())
+    expect(entryAt(history, 0).Text == "code " + format.I32(HistoryLimit() + 24))
+    expect(entryAt(history, HistoryLimit() - 1).Text == "code 25")
+    const again = OpenHistory(file)
+    expect(again.Items.Len() == HistoryLimit())
+    finish(folder, file)
+}
+
+test "history remove and clear" {
+    const folder = historyFolder()
+    const file = folder + "/remove.json"
+    var history = OpenHistory(file)
+    const first = history.Add(.Scanned, "one", "image", 1, "qr")
+    discard history.Add(.Scanned, "two", "image", 2, "qr")
+    history.Remove(first.Id)
+    history.Remove("missing")
+    expect(history.Items.Len() == 1)
+    const one = OpenHistory(file)
+    expect(one.Items.Len() == 1)
+    history.Clear()
+    expect(history.Items.Len() == 0)
+    const none = OpenHistory(file)
+    expect(none.Items.Len() == 0)
+    expect(history.changes == 4)
+    finish(folder, file)
+}
+
+test "damaged history" {
+    const folder = historyFolder()
+    const file = folder + "/broken.json"
+    writeFile(file, "{ not json")
+    const broken = OpenHistory(file)
+    expect(broken.Items.Len() == 0)
+    expect(broken.LoadError != "")
+    writeFile(file, "{\"a\": 1}")
+    const wrong = OpenHistory(file)
+    expect(wrong.LoadError != "")
+    writeFile(file, "[{\"text\": \"ok\"}, 5, {\"origin\": \"generated\"}, {\"text\": \"\"}]")
+    const partial = OpenHistory(file)
+    expect(partial.LoadError == "")
+    expect(partial.Items.Len() == 1)
+    expect(entryAt(partial, 0).Text == "ok")
+    expect(entryAt(partial, 0).From.Id() == Origin.Scanned.Id())
+    finish(folder, file)
+}
+
+test "the history file is private" {
+    const folder = historyFolder()
+    const file = folder + "/mode.json"
+    var history = OpenHistory(file)
+    discard history.Add(.Scanned, "secret", "image", 1, "qr")
+    const about = gio.Stat(file) else { panic("no history file") }
+    expect(about.Mode % 64 == 0)
+    finish(folder, file)
+}
+
+test "history keeps the format" {
+    const folder = historyFolder()
+    const file = folder + "/format.json"
+    var history = OpenHistory(file)
+    discard history.Add(.Scanned, "4006381333931", "camera", 10, "ean13")
+    discard history.Add(.Scanned, "4006381333931", "camera", 11, "code128")
+    discard history.Add(.Scanned, "plain", "camera", 12, "qr")
+    expect(history.Items.Len() == 3)
+    var again = OpenHistory(file)
+    expect(entryAt(again, 0).Format == "qr")
+    expect(entryAt(again, 1).Format == "code128")
+    expect(entryAt(again, 2).Format == "ean13")
+    discard again.Add(.Scanned, "4006381333931", "image", 20, "ean13")
+    expect(again.Items.Len() == 3 && entryAt(again, 0).Format == "ean13" && entryAt(again, 0).Time == 20)
+    finish(folder, file)
+}
+
+test "a batch is written once" {
+    const folder = historyFolder()
+    const file = folder + "/batch.json"
+    var history = OpenHistory(file)
+    history.BeginBatch()
+    var number = 0
+    while number < 250 {
+        discard history.Add(.Scanned, "code " + format.I32(number), "image", i64.From(number), "qr")
+        number += 1
+    }
+    expect(history.changes == 0)
+    expect(!sinty.FileExists(file))
+    history.EndBatch()
+    expect(history.changes == 1)
+    expect(history.Items.Len() == HistoryLimit())
+    const again = OpenHistory(file)
+    expect(again.Items.Len() == HistoryLimit() && entryAt(again, 0).Text == "code 249")
+    history.EndBatch()
+    expect(history.changes == 1)
+    finish(folder, file)
+}
+
+test "the history moves from its old place" {
+    const folder = historyFolder()
+    const oldFolder = folder + "/decoder"
+    const old = oldFolder + "/history.json"
+    const fresh = folder + "/qrcodes/history.json"
+    expect(sinty.MakePrivateFolder(oldFolder))
+    var history = OpenHistory(old)
+    discard history.Add(.Scanned, "kept", "image", 7, "qr")
+    expect(MigrateHistory(old, fresh))
+    expect(!sinty.FileExists(old))
+    expect(!sinty.IsFolder(oldFolder))
+    const moved = OpenHistory(fresh)
+    expect(moved.Items.Len() == 1 && entryAt(moved, 0).Text == "kept")
+    expect(sinty.MakePrivateFolder(oldFolder))
+    writeFile(old, "[]")
+    expect(!MigrateHistory(old, fresh))
+    const still = OpenHistory(fresh)
+    expect(still.Items.Len() == 1)
+    discard sinty.RemoveFile(old)
+    discard gio.Rmdir(oldFolder)
+    discard sinty.RemoveFile(fresh)
+    discard gio.Rmdir(folder + "/qrcodes")
+    discard gio.Rmdir(folder)
+}

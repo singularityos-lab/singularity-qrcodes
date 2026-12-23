@@ -1,0 +1,220 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+import sit.gio
+import std.text
+import texts
+
+fn appId() String { "dev.sinty.qrcodes" }
+
+/// The QR Codes application.
+struct QrApp implements sinty.AppState<QrApp> {
+    host sinty.AppHost
+    pending String
+
+    fn Startup(&self, host sinty.AppHost) void {
+        InstallIntents(host)
+        sinty.LoadCss(qrCss())
+        host.Application.SetMenubar(qrMenu())
+        discard host.AddCommand("settings", fn() void { discard sinty.OpenAppSettings(appId()) })
+        addLaunchCommands(host)
+        setAccels(host.Application)
+    }
+
+    fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
+        for name in ["scan-screen", "share-wifi", "new-code"] {
+            if arguments.Contains("--" + name) { self.pending = text.Copy(name) }
+        }
+        sinty.CommandLineRequest(arguments, directory)
+    }
+
+    fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<QrApp> {
+        if sinty.IsServiceRequest(request) return sinty.ServicePlan<QrApp>("qrcodes-1")
+        sinty.SingleTaskPlan<QrApp>("qrcodes-1", "window", .Shell, fn(&app QrApp, context sinty.StartupContext) Result<void, sinty.StartupError> {
+            app.showWindow()
+            context.SetWindow(app.host.Application.Native.GetActiveWindow())
+            .Ok
+        })
+    }
+
+    fn HandleRequest(&self, $request sinty.StartupRequest) void {
+        discard request
+        self.showWindow()
+    }
+
+    fn showWindow(&self) void {
+        discard ShowWindow(self.host)
+        const name = replace self.pending with ""
+        if name == "" return
+        runLaunch(self.host, name)
+    }
+
+    fn HasSearch(self) bool { true }
+
+    fn Search(&self, call sinty.SearchCall) void { AnswerSearch(self.host, call) }
+
+    fn PrepareMove(&self) Result<void, sinty.MigrationError> {
+        var problem Option<String> = .None
+        const windows = sinty.ApplicationWindows(self.host.Application.Native)
+        windows.Each(fn(index i32, window sit.Window) void capture(&problem) {
+            discard index
+            const found = FindQrWindow(window) else { return }
+            if problem.IsNone() { problem = PrepareWindowMove(found) }
+        })
+        const message = problem else { return .Ok }
+        .Err(sinty.MigrationError { Failure = .Unsupported Message = message })
+    }
+
+    fn SaveModel(&self) sinty.Variant { emptyData() }
+
+    fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
+        discard model
+        .Ok
+    }
+
+    fn WindowKind(&self, window sit.Window) String {
+        if FindQrWindow(window).IsSome() return "qrcodes"
+        ""
+    }
+
+    fn SaveWindow(&self, window sit.Window) sinty.Variant {
+        const found = FindQrWindow(window) else { return emptyData() }
+        SaveWindowMigration(found)
+    }
+
+    fn RebuildWindow(&self, kind String, data sinty.Variant) Option<sit.Window> {
+        if kind != "qrcodes" return .None
+        const windows = sinty.ApplicationWindows(self.host.Application.Native)
+        windows.Each(fn(index i32, window sit.Window) void {
+            discard index
+            if FindQrWindow(window).IsSome() { window.Destroy() }
+        })
+        const window = NewQrWindow(self.host)
+        RestoreWindowMigration(window, data)
+        .Some(window.app.Window)
+    }
+}
+
+fn emptyData() sinty.Variant {
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.End()
+}
+
+fn activeWindow(host sinty.AppHost) Option<QrWindow> {
+    const active = host.Application.Native.GetActiveWindow() else { return .None }
+    FindQrWindow(active)
+}
+
+/// Shows the window of QR Codes, opening one when there is none.
+fn ShowWindow(host sinty.AppHost) QrWindow {
+    const window = match activeWindow(host) {
+        Some(found): found
+        None: NewQrWindow(host)
+    }
+    window.app.Present()
+    window
+}
+
+fn runLaunch(host sinty.AppHost, name String) void {
+    const window = ShowWindow(host)
+    if name == "scan-screen" { ScanScreenshot(window) }
+    if name == "share-wifi" { window.app.RunCommand("share-wifi") }
+    if name == "new-code" { window.app.RunCommand("new-text") }
+}
+
+fn addLaunchCommands(host sinty.AppHost) void {
+    discard host.AddCommand("scan-screen", fn() void capture(host) { runLaunch(host, "scan-screen") })
+    discard host.AddCommand("share-wifi", fn() void capture(host) { runLaunch(host, "share-wifi") })
+    discard host.AddCommand("new-code", fn() void capture(host) { runLaunch(host, "new-code") })
+    discard host.AddValueCommand("scan-image", "as", fn(value sinty.Variant) void capture(host) {
+        const uris = value.Strings()
+        ScanFiles(ShowWindow(host), localFiles(texts.Join(uris, "\n")))
+    })
+    discard host.AddValueCommand("show-file", "s", fn(value sinty.Variant) void {
+        gio.AppInfoLaunchDefaultForUri(gio.LocalFileUri(value.Text()), gio.NewAppLaunchContext()) else problem {
+            sit.Warning("", "qrcodes: " + problem.Message)
+        }
+    })
+}
+
+fn setAccels(application sinty.Application) void {
+    application.SetAccels("app.quit", ["<Control>q"])
+    application.SetAccels("app.settings", ["<Control>comma"])
+    application.SetAccels("win.close", ["<Control>w"])
+    application.SetAccels("win.scan-camera", ["<Control>r"])
+    application.SetAccels("win.scan-image", ["<Control>o"])
+    application.SetAccels("win.scan-batch", ["<Control><Shift>o"])
+    application.SetAccels("win.scan-screenshot", ["<Control><Shift>r"])
+    application.SetAccels("win.scan-clipboard", ["<Control><Shift>v"])
+    application.SetAccels("win.new-text", ["<Control>n"])
+    application.SetAccels("win.new-barcode", ["<Control>b"])
+    application.SetAccels("win.choose-contact", ["<Control><Shift>k"])
+    application.SetAccels("win.share-wifi", ["<Control><Shift>w"])
+    application.SetAccels("win.save-png", ["<Control>s"])
+    application.SetAccels("win.save-svg", ["<Control><Shift>s"])
+    application.SetAccels("win.export-csv", ["<Control>e"])
+    application.SetAccels("win.copy", ["<Control><Shift>c"])
+    application.SetAccels("win.show-scan", ["<Control>1"])
+    application.SetAccels("win.show-create", ["<Control>2"])
+    application.SetAccels("win.show-history", ["<Control>h"])
+}
+
+fn qrMenu() sit.Menu {
+    const menu = sit.NewMenu()
+    const files = sit.NewMenu()
+    if ScanAvailable() {
+        files.AppendSection(.None, sinty.MenuOf([
+            sinty.NewMenuLine(Tr("Scan with Camera"), "win.scan-camera"),
+            sinty.NewMenuLine(Tr("Scan an Image…"), "win.scan-image"),
+            sinty.NewMenuLine(Tr("Scan Several Images…"), "win.scan-batch"),
+            sinty.NewMenuLine(Tr("Scan a Screenshot…"), "win.scan-screenshot"),
+            sinty.NewMenuLine(Tr("Scan the Clipboard"), "win.scan-clipboard"),
+            sinty.NewMenuLine(Tr("Scan Again"), "win.scan-again")
+        ]))
+    }
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("New Code"), "win.new-text"),
+        sinty.NewMenuLine(Tr("New Barcode"), "win.new-barcode"),
+        sinty.NewMenuLine(Tr("Code from a Contact…"), "win.choose-contact"),
+        sinty.NewMenuLine(Tr("Share Current Wi-Fi"), "win.share-wifi")
+    ]))
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Save as PNG…"), "win.save-png"),
+        sinty.NewMenuLine(Tr("Save as SVG…"), "win.save-svg"),
+        sinty.NewMenuLine(Tr("Export Results as CSV…"), "win.export-csv")
+    ]))
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Close Window"), "win.close"),
+        sinty.NewMenuLine(Tr("Quit"), "app.quit")
+    ]))
+    menu.AppendSubmenu(.Some(Tr("File")), files)
+    const editing = sit.NewMenu()
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Copy"), "win.copy")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Clear History…"), "win.clear-history")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Settings"), "app.settings")]))
+    menu.AppendSubmenu(.Some(Tr("Edit")), editing)
+    menu.AppendSubmenu(.Some(Tr("View")), sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Scan"), "win.show-scan"),
+        sinty.NewMenuLine(Tr("Create"), "win.show-create"),
+        sinty.NewMenuLine(Tr("History"), "win.show-history")
+    ]))
+    menu
+}
+
+fn qrCss() String {
+    ".qrcodes-stage {\n    background-color: #0b0c0f;\n}\n" +
+        ".qrcodes-hint {\n    padding: 8px 18px;\n    border-radius: 99px;\n    background-color: alpha(black, 0.55);\n    color: white;\n    font-weight: 700;\n}\n" +
+        ".qrcodes-code {\n    border-radius: 14px;\n    background-color: white;\n    box-shadow: 0 1px 3px alpha(black, 0.18);\n}\n" +
+        ".qrcodes-mono {\n    font-family: monospace;\n}\n" +
+        ".qrcodes-text {\n    background: transparent;\n}\n"
+}
+
+fn main(args [String]) i32 {
+    i18n.SetLocale("singularity-qrcodes", i18n.ProgramLocaleDirectory())
+    sinty.RunApp<QrApp>(appId(), "singularity-qrcodes", Tr("QR Codes"), true, args, fn(host sinty.AppHost) QrApp {
+        QrApp { host = host pending = "" }
+    })
+}

@@ -1,0 +1,110 @@
+package main
+
+import sinty.collections as col
+import sinty.i18n
+import sinty.numeric as num
+import sinty.qr
+import sit
+import std.format
+
+enum shownCode {
+    Empty
+    Square(qr.Code)
+    Bars(Barcode)
+}
+
+struct viewState {
+    shown shownCode
+}
+
+@threadlocal
+var codeViews col.Map<viewState> = col.NewMap<viewState>()
+
+/// A drawing area that shows a QR code or a barcode.
+struct CodeView {
+    Area sit.DrawingArea
+    side i32
+
+    fn key(self) String { format.U64(u64.From(self.Area.Id().Slot)) + "." + format.U64(u64.From(self.Area.Id().Generation)) }
+
+    fn show(self, $shown shownCode, height i32, description String) void {
+        const key = self.key()
+        var pending Option<shownCode> = .Some($shown)
+        codeViews.Edit(fn(&views col.Map<viewState>) void capture(key, &pending) {
+            const made = replace pending with .None else { return }
+            views.Set(key, viewState { shown = $made })
+        })
+        self.Area.SetContentWidth(self.side)
+        self.Area.SetContentHeight(height)
+        sit.UpdateAccessibleText(self.Area, .Description, description)
+        self.Area.QueueDraw()
+    }
+
+    fn SetCode(self, code qr.Code) void {
+        const version = i18n.Fill1(Tr("QR code, version %d"), format.I32(code.Version))
+        self.show(.Square(code.Clone()), self.side, version)
+    }
+
+    fn Clear(self) void { self.show(.Empty, self.side, Tr("No QR code")) }
+
+    fn SetBarcode(self, barcode Barcode) void {
+        const height = num.Floor(num.Real(self.side) * 0.62)
+        self.show(.Bars(barcode.Clone()), height, i18n.Fill1(Tr("%s barcode"), barcode.Format.Label()))
+    }
+}
+
+fn smaller(first f64, second f64) f64 {
+    if first < second return first
+    second
+}
+
+fn paintBars(canvas sit.Canvas, barcode Barcode, width f64, height f64) void {
+    const wide = num.Real(barcode.TotalWidth())
+    const high = num.Real(BarcodeHeight(barcode))
+    var module = smaller(width / wide, height / high)
+    if module >= 1.0 {
+        const whole = num.Real(num.Floor(module))
+        if whole / module >= 0.8 { module = whole }
+    }
+    const x = num.Real(num.Floor((width - module * wide) / 2.0))
+    const y = num.Real(num.Floor((height - module * high) / 2.0))
+    DrawBarcode(canvas, barcode, x, y, module)
+}
+
+fn paintSquare(canvas sit.Canvas, code qr.Code, width f64, height f64) void {
+    const count = num.Real(code.Size + qr.Quiet() * 2)
+    var module = smaller(width, height) / count
+    if module >= 1.0 { module = num.Real(num.Floor(module)) }
+    const x = num.Real(num.Floor((width - module * count) / 2.0))
+    const y = num.Real(num.Floor((height - module * count) / 2.0))
+    qr.Draw(code, canvas, x, y, module)
+}
+
+/// Makes a view as wide as size.
+fn NewCodeView(size i32) CodeView {
+    const area = sit.NewDrawingArea()
+    area.SetContentWidth(size)
+    area.SetContentHeight(size)
+    area.SetAccessibleRole(.Img)
+    sit.UpdateAccessibleText(area, .Label, Tr("Code"))
+    const shown = CodeView { Area = area side = size }
+    const key = shown.key()
+    codeViews.Edit(fn(&views col.Map<viewState>) void capture(key) { views.Set(key, viewState { shown = .Empty }) })
+    const painted = shown.key()
+    area.SetDrawFunc(fn(owner sit.DrawingArea, canvas sit.Canvas, width i32, height i32) void capture($painted) {
+        discard owner
+        codeViews.With(fn(views col.Map<viewState>) void capture(painted, canvas, width, height) {
+            discard views.Visit(painted, fn(state viewState) void capture(canvas, width, height) {
+                match state.shown {
+                    Empty: {}
+                    Square(code): paintSquare(canvas, code, num.Real(width), num.Real(height))
+                    Bars(barcode): paintBars(canvas, barcode, num.Real(width), num.Real(height))
+                }
+            })
+        })
+    })
+    discard area.OnDestroy(fn() void capture($key) {
+        codeViews.Edit(fn(&views col.Map<viewState>) void capture(key) { discard views.Remove(key) })
+    })
+    shown
+}

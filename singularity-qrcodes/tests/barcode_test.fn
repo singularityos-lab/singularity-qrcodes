@@ -1,0 +1,186 @@
+package main
+
+import sinty.collections as col
+import sit
+import std.text
+import texts
+
+fn bits(groups String) String { texts.Replace(groups, " ", "") }
+
+fn widthBits(symbols [4]String) String {
+    var out = ""
+    for widths in symbols {
+        var at = 0
+        while at < SizeOf(widths) {
+            out = out + repeated(if at % 2 == 0 { "1" } else { "0" }, DigitAt(widths, at))
+            at += 1
+        }
+    }
+    out
+}
+
+fn made(kind CodeFormat, value String) Barcode {
+    const bar = EncodeBarcode(kind, value) else problem { panic(value + ": " + problem) }
+    bar
+}
+
+fn rejects(kind CodeFormat, value String) bool { EncodeBarcode(kind, value).IsErr() }
+
+fn completed(kind CodeFormat, value String) String {
+    const code = CompleteCode(kind, value) else problem { panic(value + ": " + problem) }
+    code
+}
+
+fn valuesOf(value String) col.Vec<i32> {
+    const values = Code128Values(value) else problem { panic(value + ": " + problem) }
+    values
+}
+
+fn startsWith(values col.Vec<i32>, wanted [i32]) bool {
+    var at usize = 0
+    var same = true
+    while at < len(wanted) {
+        const index = i32.From(at) else { return false }
+        if col.IntAt(values, index) != wanted[at] { same = false }
+        at += 1
+    }
+    same
+}
+
+fn runText(bar Barcode, index i32) String {
+    const run = col.At<TextRun>(bar.Runs, index)
+    text.Copy(run.Text)
+}
+
+test "barcode check digits" {
+    expect(GtinCheckDigit("400638133393") == 1)
+    expect(GtinCheckDigit("590123412345") == 7)
+    expect(GtinCheckDigit("03600029145") == 2)
+    expect(GtinCheckDigit("9638507") == 4)
+    expect(GtinCheckDigit("978030640615") == 7)
+    expect(GtinValid("4006381333931"))
+    expect(!GtinValid("4006381333932"))
+    expect(!GtinValid("40063813339a1"))
+    expect(GtinIsIsbn("9780306406157"))
+    expect(!GtinIsIsbn("4006381333931"))
+}
+
+test "barcode completes the last digit" {
+    expect(completed(.EAN13, "400638133393") == "4006381333931")
+    expect(completed(.EAN13, "4006381333931") == "4006381333931")
+    expect(completed(.EAN13, " 400-638 133393 ") == "4006381333931")
+    expect(completed(.EAN8, "9638507") == "96385074")
+    expect(completed(.UPCA, "03600029145") == "036000291452")
+    expect(rejects(.EAN13, "4006381333932"))
+    expect(rejects(.EAN13, "40063813"))
+    expect(rejects(.EAN13, "4006381333a31"))
+    expect(rejects(.EAN8, "963850745"))
+    expect(rejects(.UPCA, "0360002914"))
+    expect(rejects(.QR, "1234"))
+}
+
+test "barcode ean13 reference" {
+    const bar = made(.EAN13, "5901234123457")
+    expect(bar.Pattern() == bits("101 0001011 0100111 0110011 0010011 0111101 0011101 01010 1100110 1101100 1000010 1011100 1001110 1000100 101"))
+    expect(bar.Width() == 95)
+    expect(bar.QuietLeft == 11 && bar.QuietRight == 7)
+    expect(bar.IsGuard(0) && bar.IsGuard(46) && bar.IsGuard(94) && !bar.IsGuard(3))
+    expect(bar.Runs.Len() == 3)
+    expect(runText(bar, 0) == "5")
+    expect(runText(bar, 1) == "901234")
+    expect(runText(bar, 2) == "123457")
+}
+
+test "barcode ean8 reference" {
+    const bar = made(.EAN8, "96385074")
+    expect(bar.Pattern() == bits("101 0001011 0101111 0111101 0110111 01010 1001110 1110010 1000100 1011100 101"))
+    expect(bar.Width() == 67)
+    expect(bar.Text == "96385074")
+}
+
+test "barcode upca reference" {
+    const bar = made(.UPCA, "036000291452")
+    expect(bar.Pattern() == bits("101 0001101 0111101 0101111 0001101 0001101 0001101 01010 1101100 1110100 1100110 1011100 1001110 1101100 101"))
+    expect(bar.Text == "036000291452")
+    expect(bar.Format.Id() == CodeFormat.UPCA.Id())
+    expect(bar.IsGuard(3) && bar.IsGuard(91) && !bar.IsGuard(10))
+    expect(bar.Runs.Len() == 4)
+    expect(runText(bar, 0) == "0")
+    expect(runText(bar, 3) == "2")
+}
+
+test "barcode code128 widths" {
+    expect(Code128Count() == 107)
+    var seen = texts.NewList()
+    var value = 0
+    while value < Code128Count() {
+        const widths = Code128Width(value)
+        var sum = 0
+        var at = 0
+        while at < SizeOf(widths) {
+            sum += DigitAt(widths, at)
+            at += 1
+        }
+        expect(sum == if value == Code128Stop() { 13 } else { 11 })
+        expect(!seen.Contains(widths))
+        seen.Append(text.Copy(widths))
+        value += 1
+    }
+}
+
+test "barcode code128 reference" {
+    const bar = made(.CODE128, "12")
+    expect(bar.Pattern() == widthBits(["211232", "112232", "122231", "2331112"]))
+    expect(bar.Width() == 11 * 3 + 13)
+}
+
+test "barcode code128 sets" {
+    const pairs = valuesOf("1234")
+    expect(pairs.Len() == 5)
+    expect(startsWith(pairs, [105, 12, 34, (105 + 12 + 2 * 34) % 103, 106]))
+    const wiki = valuesOf("Wikipedia")
+    const letters = [104, 55, 73, 75, 73, 80, 69, 68, 73, 65]
+    expect(startsWith(wiki, letters))
+    var sum = 104
+    var at = 1
+    while at < 10 {
+        sum += at * col.IntAt(wiki, at)
+        at += 1
+    }
+    expect(col.IntAt(wiki, 10) == sum % 103)
+    expect(wiki.Len() == 12)
+    const mixed = valuesOf("AB123456")
+    expect(startsWith(mixed, [104, 33, 34, 99, 12, 34, 56]))
+    expect(mixed.Len() == 9)
+    expect(startsWith(valuesOf("12345"), [104, 17, 99, 23, 45]))
+    expect(startsWith(valuesOf("A\tB"), [103, 33, 73, 34]))
+    expect(startsWith(valuesOf("\tab"), [103, 73, 100, 65, 66]))
+    expect(startsWith(valuesOf("123456x"), [105, 12, 34, 56, 100, 88]))
+    const three = valuesOf("123")
+    expect(col.IntAt(three, 0) == Code128StartB() && three.Len() == 6)
+    expect(rejects(.CODE128, ""))
+    expect(rejects(.CODE128, "Caffè"))
+    expect(rejects(.CODE128, repeated("x", MaxCode128() + 1)))
+}
+
+test "barcode render" {
+    const bar = made(.EAN13, "4006381333931")
+    const data = BarcodePngBytes(bar, 3) else { panic("no picture") }
+    const picture = sit.DecodePicture(data) else { panic("unreadable picture") }
+    expect(picture.Width == bar.TotalWidth() * 3)
+    expect(picture.Height == BarcodeHeight(bar) * 3)
+    const y = (BarMargin() + 10) * 3
+    var x = 0
+    while x < bar.Width() {
+        const column = (bar.QuietLeft + x) * 3 + 1
+        const at = u64.From(y) * picture.Stride + u64.From(column) * 4
+        const dark = picture.Data.At(at) < 128
+        expect(dark == bar.Bar(x))
+        x += 1
+    }
+    const svg = BarcodeSvg(bar, 3)
+    expect(text.StartsWith(svg, "<?xml"))
+    expect(text.Contains(svg, "crispEdges"))
+    expect(text.Contains(svg, ">006381<") && text.Contains(svg, ">333931<") && text.Contains(svg, ">4<"))
+    expect(text.Contains(BarcodeSvg(made(.CODE128, "a<b&c"), 3), "a&lt;b&amp;c"))
+}

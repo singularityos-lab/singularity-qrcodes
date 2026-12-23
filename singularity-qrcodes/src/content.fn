@@ -1,0 +1,672 @@
+package main
+
+import sinty.collections as col
+import sinty.i18n
+import sinty.qr
+import sit.gio as gio
+import std.parse
+import std.text
+import texts
+
+/// What a code holds.
+enum ContentKind {
+    Text
+    Url
+    Wifi
+    Contact
+    Geo
+    Email
+    Phone
+    Sms
+    Otp
+    Product
+}
+
+methods ContentKind {
+    fn Id(self) String {
+        match self {
+            Url: "url"
+            Wifi: "wifi"
+            Contact: "contact"
+            Geo: "geo"
+            Email: "email"
+            Phone: "phone"
+            Sms: "sms"
+            Otp: "otp"
+            Product: "product"
+            Text: "text"
+        }
+    }
+
+    fn Label(self) String {
+        match self {
+            Url: Tr("Web Link")
+            Wifi: Tr("Wi-Fi Network")
+            Contact: Tr("Contact")
+            Geo: Tr("Location")
+            Email: Tr("Email")
+            Phone: Tr("Phone Number")
+            Sms: Tr("Text Message")
+            Otp: Tr("Two-Factor Setup Code")
+            Product: Tr("Product Code")
+            Text: Tr("Text")
+        }
+    }
+
+    fn IconName(self) String {
+        match self {
+            Url: "web-browser-symbolic"
+            Wifi: "network-wireless-symbolic"
+            Contact: "avatar-default-symbolic"
+            Geo: "mark-location-symbolic"
+            Email: "mail-unread-symbolic"
+            Phone: "call-start-symbolic"
+            Sms: "mail-send-symbolic"
+            Otp: "dialog-password-symbolic"
+            Product: "package-x-generic-symbolic"
+            Text: "text-x-generic-symbolic"
+        }
+    }
+
+    /// Tells whether the text holds a password or a secret key.
+    fn HoldsSecret(self) bool {
+        match self {
+            Wifi: true
+            Otp: true
+            _: false
+        }
+    }
+}
+
+/// One part of what a code holds.
+struct Field implements col.Cloner<Field> {
+    Key String
+    Label String
+    Value String
+    Secret bool
+
+    fn Clone(self) Field {
+        Field { Key = text.Copy(self.Key) Label = text.Copy(self.Label) Value = text.Copy(self.Value) Secret = self.Secret }
+    }
+}
+
+fn plainField(key String, label String, value String) Field {
+    Field { Key = text.Copy(key) Label = text.Copy(label) Value = text.Copy(value) Secret = false }
+}
+
+fn textOr(value Option<String>, fallback String) String {
+    match value {
+        Some(found): text.Copy(found)
+        None: text.Copy(fallback)
+    }
+}
+
+fn copyWifi(value Option<WifiInfo>) Option<WifiInfo> {
+    match value {
+        Some(info): .Some(info.Copy())
+        None: .None
+    }
+}
+
+/// A Wi-Fi network as a code describes it.
+struct WifiInfo {
+    Ssid String
+    Security String
+    Password String
+    Hidden bool
+
+    fn Copy(self) WifiInfo {
+        WifiInfo { Ssid = text.Copy(self.Ssid) Security = text.Copy(self.Security) Password = text.Copy(self.Password) Hidden = self.Hidden }
+    }
+
+    fn HasPassword(self) bool { self.Security != "nopass" && self.Password != "" }
+
+    fn SecurityLabel(self) String {
+        if self.Security == "WPA" return Tr("WPA/WPA2")
+        if self.Security == "SAE" return Tr("WPA3")
+        if self.Security == "WEP" return Tr("WEP")
+        Tr("None")
+    }
+}
+
+fn NewWifiInfo() WifiInfo { WifiInfo { Ssid = "" Security = "nopass" Password = "" Hidden = false } }
+
+/// What a scanned or typed text means.
+struct Content {
+    Kind ContentKind
+    Format CodeFormat
+    Raw String
+    Title String
+    Url String
+    Wifi Option<WifiInfo>
+    Fields col.Vec<Field>
+
+    fn Copy(self) Content {
+        Content {
+            Kind = self.Kind Format = self.Format Raw = text.Copy(self.Raw) Title = text.Copy(self.Title) Url = text.Copy(self.Url)
+            Wifi = copyWifi(self.Wifi)
+            Fields = col.CloneVec<Field>(self.Fields)
+        }
+    }
+
+    /// The first value of a key, or an empty text.
+    fn Field(self, key String) String {
+        var found = ""
+        var known = false
+        self.Fields.Each(fn(index i32, field Field) void capture(key, &found, &known) {
+            discard index
+            if known || !text.Equal(field.Key, key) return
+            known = true
+            found = text.Copy(field.Value)
+        })
+        found
+    }
+
+    /// Every value of a key.
+    fn Values(self, key String) texts.List {
+        var list = texts.NewList()
+        self.Fields.Each(fn(index i32, field Field) void capture(key, &list) {
+            discard index
+            if text.Equal(field.Key, key) { list.Append(text.Copy(field.Value)) }
+        })
+        list
+    }
+
+    fn add(&self, key String, label String, value String) void {
+        const held = texts.TrimSpace(value)
+        if held != "" { self.Fields.Push(plainField(key, label, held)) }
+    }
+
+    fn addSecret(&self, key String, label String, value String) void {
+        const held = texts.TrimSpace(value)
+        if held == "" return
+        self.Fields.Push(Field { Key = text.Copy(key) Label = text.Copy(label) Value = held Secret = true })
+    }
+
+    fn firstOf(self, keys [String], fallback String) String {
+        var at usize = 0
+        while at < len(keys) {
+            const value = self.Field(keys[at])
+            if value != "" return value
+            at += 1
+        }
+        text.Copy(fallback)
+    }
+
+    /// The kind, with the format when it is a barcode.
+    fn Summary(self) String {
+        if !self.Format.IsLinear() return self.Kind.Label()
+        i18n.Fill2(Tr("%s, %s"), self.Kind.Label(), self.Format.Label())
+    }
+}
+
+fn newContent(kind ContentKind, raw String) Content {
+    Content { Kind = kind Format = .QR Raw = text.Copy(raw) Title = "" Url = "" Wifi = .None Fields = col.NewVec<Field>() }
+}
+
+fn starts(value String, prefix String) bool {
+    const size = text.ByteLen(prefix)
+    if text.ByteLen(value) < size return false
+    gio.AsciiStrdown(texts.Slice(value, 0, size)) == gio.AsciiStrdown(prefix)
+}
+
+/// Tells whether a text is a vCard.
+fn IsVcard(value String) bool { starts(texts.TrimSpace(value), "BEGIN:VCARD") }
+
+/// Reads what a code of a format holds.
+fn ParseCode(input String, kind CodeFormat) Content {
+    const code = texts.TrimSpace(input)
+    if !kind.IsProduct() || !GtinAllDigits(code) {
+        var plain = ParseContent(input)
+        plain.Format = kind
+        return plain
+    }
+    var content = newContent(.Product, input)
+    content.Format = kind
+    content.Title = text.Copy(code)
+    content.add("code", Tr("Code"), code)
+    content.Fields.Push(plainField("format", Tr("Format"), kind.Label()))
+    if kind.Digits() == 13 && GtinIsIsbn(code) { content.Fields.Push(plainField("isbn", Tr("Book Number (ISBN)"), code)) }
+    if !GtinValid(code) {
+        content.Fields.Push(plainField("check", Tr("Check Digit"), Tr("Does not match, the code may be misread")))
+    }
+    content
+}
+
+/// Reads what a text holds.
+fn ParseContent(input String) Content {
+    const value = texts.TrimSpace(input)
+    const known = parseKnown(value) else { newContent(.Text, input) }
+    var content = $known
+    match content.Kind {
+        Text: { content.Title = firstLine(value) }
+        _: {}
+    }
+    content.Raw = text.Copy(input)
+    content
+}
+
+fn parseKnown(value String) Option<Content> {
+    if starts(value, "WIFI:") return parseWifi(value)
+    if starts(value, "MECARD:") return .Some(parseMecard(value))
+    if starts(value, "BEGIN:VCARD") return .Some(parseVcard(value))
+    if starts(value, "geo:") return parseGeo(value)
+    if starts(value, "mailto:") return .Some(parseMailto(value))
+    if starts(value, "MATMSG:") return parseMatmsg(value)
+    if starts(value, "tel:") return parseTel(value)
+    if starts(value, "smsto:") || starts(value, "sms:") || starts(value, "mmsto:") return parseSms(value)
+    if starts(value, "otpauth://") return parseOtp(value)
+    parseUrl(value)
+}
+
+fn firstLine(value String) String {
+    const line = texts.TrimSpace(texts.Split(value, 10).At(0))
+    var at u64 = 0
+    var count = 0
+    while at < text.ByteLen(line) {
+        if count == 80 return texts.Slice(line, 0, at) + "…"
+        const width = texts.RuneAt(line, at).Width
+        at += width
+        count += 1
+    }
+    line
+}
+
+/// Splits at a separator that no backslash escapes, keeping the escapes.
+fn SplitEscaped(value String, separator u64) texts.List {
+    var parts = texts.NewList()
+    var start u64 = 0
+    var at u64 = 0
+    const size = text.ByteLen(value)
+    while at < size {
+        const code = texts.ByteAt(value, at)
+        if code == 92 {
+            at += 2
+            continue
+        }
+        if code == separator {
+            parts.Append(texts.Slice(value, start, at))
+            start = at + 1
+        }
+        at += 1
+    }
+    parts.Append(texts.Slice(value, start, size))
+    parts
+}
+
+fn unescapeWith(value String, lines bool, keepsLast bool) String {
+    var out = text.NewBuilder()
+    var at u64 = 0
+    var start u64 = 0
+    const size = text.ByteLen(value)
+    while at < size {
+        if texts.ByteAt(value, at) != 92 {
+            at += 1
+            continue
+        }
+        discard out.Write(texts.Slice(value, start, at))
+        if at + 1 >= size {
+            if keepsLast { discard out.Write("\\") }
+            start = size
+            break
+        }
+        const code = texts.ByteAt(value, at + 1)
+        const width = texts.RuneAt(value, at + 1).Width
+        discard out.Write(if lines && (code == 110 || code == 78) { "\n" } else { texts.Slice(value, at + 1, at + 1 + width) })
+        at += 1 + width
+        start = at
+    }
+    discard out.Write(texts.Slice(value, start, size))
+    const plain = out.Finish() else { return "" }
+    plain
+}
+
+/// Drops the backslashes that escape a character.
+fn Unescape(value String) String { unescapeWith(value, false, true) }
+
+/// Drops the escapes of a vCard value, where \n is a line break.
+fn VcardUnescape(value String) String { unescapeWith(value, true, false) }
+
+struct pair implements col.Cloner<pair> {
+    key String
+    value String
+
+    fn Clone(self) pair { pair { key = text.Copy(self.key) value = text.Copy(self.value) } }
+}
+
+fn unescapedColon(value String) i32 {
+    const first = SplitEscaped(value, 58).At(0)
+    if text.ByteLen(first) == text.ByteLen(value) return -1
+    SizeOf(first)
+}
+
+fn keyValues(body String) col.Vec<pair> {
+    var list = col.NewVec<pair>()
+    const parts = SplitEscaped(body, 59)
+    var index = 0
+    while index < parts.Len() {
+        const part = parts.At(index)
+        index += 1
+        const colon = unescapedColon(part)
+        if colon <= 0 { continue }
+        list.Push(pair { key = gio.Utf8Strup(texts.TrimSpace(Piece(part, 0, colon))) value = After(part, colon + 1) })
+    }
+    list
+}
+
+fn parseWifi(value String) Option<Content> {
+    var info = NewWifiInfo()
+    var kind Option<String> = .None
+    var named = false
+    keyValues(After(value, 5)).Each(fn(index i32, held pair) void capture(&info, &kind, &named) {
+        discard index
+        const plain = Unescape(held.value)
+        if held.key == "S" {
+            info.Ssid = text.Copy(plain)
+            named = true
+        }
+        if held.key == "T" { kind = .Some(text.Copy(plain)) }
+        if held.key == "P" { info.Password = text.Copy(plain) }
+        if held.key == "H" { info.Hidden = gio.Utf8Strdown(texts.TrimSpace(plain)) == "true" }
+    })
+    if !named return .None
+    match kind {
+        Some(name): { info.Security = qr.NormalizeWifiSecurity(name) }
+        None: { info.Security = if info.Password != "" { "WPA" } else { "nopass" } }
+    }
+    var content = newContent(.Wifi, value)
+    content.Title = text.Copy(info.Ssid)
+    content.add("ssid", Tr("Network Name"), info.Ssid)
+    content.Fields.Push(plainField("security", Tr("Security"), info.SecurityLabel()))
+    if info.Security != "nopass" { content.addSecret("password", Tr("Password"), info.Password) }
+    if info.Hidden { content.Fields.Push(plainField("hidden", Tr("Hidden Network"), Tr("Yes"))) }
+    content.Wifi = .Some(info.Copy())
+    .Some(content)
+}
+
+fn titleContact(&content Content) void {
+    content.Title = content.firstOf(["name", "org", "email", "phone"], Tr("Contact"))
+}
+
+fn parseMecard(value String) Content {
+    var content = newContent(.Contact, value)
+    keyValues(After(value, 7)).Each(fn(index i32, held pair) void capture(&content) {
+        discard index
+        const plain = Unescape(held.value)
+        const key = text.Copy(held.key)
+        if key == "N" {
+            const parts = SplitEscaped(held.value, 44)
+            const name = if parts.Len() >= 2 {
+                texts.TrimSpace(Unescape(parts.At(1))) + " " + texts.TrimSpace(Unescape(parts.At(0)))
+            } else { text.Copy(plain) }
+            content.add("name", Tr("Name"), name)
+        }
+        if key == "TEL" || key == "TEL-AV" { content.add("phone", Tr("Phone"), plain) }
+        if key == "EMAIL" { content.add("email", Tr("Email"), plain) }
+        if key == "URL" { content.add("url", Tr("Website"), plain) }
+        if key == "ADR" { content.add("address", Tr("Address"), plain) }
+        if key == "ORG" { content.add("org", Tr("Organization"), plain) }
+        if key == "NOTE" { content.add("note", Tr("Note"), plain) }
+        if key == "BDAY" { content.add("birthday", Tr("Birthday"), formatDate(plain)) }
+        if key == "NICKNAME" { content.add("nickname", Tr("Nickname"), plain) }
+    })
+    titleContact(&content)
+    content
+}
+
+fn formatDate(value String) String {
+    const date = texts.TrimSpace(value)
+    if SizeOf(date) != 8 || !GtinAllDigits(date) return date
+    Piece(date, 0, 4) + "-" + Piece(date, 4, 2) + "-" + Piece(date, 6, 2)
+}
+
+/// Makes every line end a line feed.
+fn PlainLines(value String) String { texts.Replace(texts.Replace(value, "\r\n", "\n"), "\r", "\n") }
+
+fn parseVcard(value String) Content {
+    const spaces = texts.Replace(PlainLines(value), "\n ", "")
+    const lines = texts.Split(texts.Replace(spaces, "\n\t", ""), 10)
+    var content = newContent(.Contact, value)
+    var shown = ""
+    var parted = ""
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        const colon = IndexOf(line, ":")
+        if colon <= 0 { continue }
+        const held = After(line, colon + 1)
+        const plain = VcardUnescape(held)
+        const whole = gio.Utf8Strup(texts.Split(Piece(line, 0, colon), 59).At(0))
+        const dot = IndexOf(whole, ".")
+        const name = if dot >= 0 { After(whole, dot + 1) } else { whole }
+        if name == "FN" { shown = text.Copy(plain) }
+        if name == "N" { parted = text.Copy(held) }
+        if name == "ORG" { content.add("org", Tr("Organization"), JoinComponents(held, " ")) }
+        if name == "TITLE" { content.add("title", Tr("Job Title"), plain) }
+        if name == "TEL" { content.add("phone", Tr("Phone"), texts.Replace(plain, "tel:", "")) }
+        if name == "EMAIL" { content.add("email", Tr("Email"), plain) }
+        if name == "URL" { content.add("url", Tr("Website"), plain) }
+        if name == "ADR" { content.add("address", Tr("Address"), JoinComponents(held, ", ")) }
+        if name == "NOTE" { content.add("note", Tr("Note"), plain) }
+        if name == "BDAY" { content.add("birthday", Tr("Birthday"), formatDate(plain)) }
+        if name == "NICKNAME" { content.add("nickname", Tr("Nickname"), plain) }
+    }
+    const display = if texts.TrimSpace(shown) != "" { texts.TrimSpace(shown) } else { FullName(parted) }
+    if display != "" { content.Fields.Insert(0, plainField("name", Tr("Name"), display)) }
+    titleContact(&content)
+    content
+}
+
+/// The given and family name of a vCard N value.
+fn FullName(value String) String {
+    const parts = SplitEscaped(value, 59)
+    const family = texts.TrimSpace(VcardUnescape(parts.At(0)))
+    const given = if parts.Len() > 1 { texts.TrimSpace(VcardUnescape(parts.At(1))) } else { "" }
+    texts.TrimSpace(given + " " + family)
+}
+
+/// Joins the parts of a structured vCard value that hold something.
+fn JoinComponents(value String, separator String) String {
+    var kept = texts.NewList()
+    const parts = SplitEscaped(value, 59)
+    var index = 0
+    while index < parts.Len() {
+        const part = texts.TrimSpace(VcardUnescape(parts.At(index)))
+        if part != "" { kept.Append(text.Copy(part)) }
+        index += 1
+    }
+    texts.Join(kept, separator)
+}
+
+struct halves {
+    first String
+    second String
+    split bool
+}
+
+fn splitOnce(value String, separator String) halves {
+    const at = IndexOf(value, separator)
+    if at < 0 return halves { first = text.Copy(value) second = "" split = false }
+    halves { first = Piece(value, 0, at) second = After(value, at + 1) split = true }
+}
+
+fn parseGeo(value String) Option<Content> {
+    const place = splitOnce(After(value, 4), "?")
+    const coordinates = texts.Split(splitOnce(place.first, ";").first, 44)
+    if coordinates.Len() < 2 return .None
+    const latitude = parse.F64(texts.TrimSpace(coordinates.At(0))) else { return .None }
+    const longitude = parse.F64(texts.TrimSpace(coordinates.At(1))) else { return .None }
+    if latitude < -90.0 || latitude > 90.0 || longitude < -180.0 || longitude > 180.0 return .None
+    const north = formatCoordinate(latitude)
+    const east = formatCoordinate(longitude)
+    var content = newContent(.Geo, value)
+    content.add("latitude", Tr("Latitude"), north)
+    content.add("longitude", Tr("Longitude"), east)
+    if coordinates.Len() > 2 {
+        content.add("altitude", Tr("Altitude"), i18n.Fill1(Tr("%s m"), texts.TrimSpace(coordinates.At(2))))
+    }
+    if place.split { content.add("label", Tr("Place"), QueryValue(place.second, "q")) }
+    content.Title = content.firstOf(["label"], north + ", " + east)
+    content.Url = "https://www.openstreetmap.org/?mlat=" + north + "&mlon=" + east + "#map=16/" + north + "/" + east
+    .Some(content)
+}
+
+fn formatCoordinate(value f64) String {
+    var shown = gio.StrdupPrintf("%.6f", [gio.PrintfF(value)])
+    while text.Contains(shown, ".") && (text.EndsWith(shown, "0") || text.EndsWith(shown, ".")) {
+        const dot = text.EndsWith(shown, ".")
+        shown = Piece(shown, 0, SizeOf(shown) - 1)
+        if dot break
+    }
+    shown
+}
+
+fn unescapeUri(value String) String {
+    const plain = gio.UriUnescape(value, "", false) else { return text.Copy(value) }
+    plain
+}
+
+/// The first value of a name in the query of an address, or nothing when it is not there.
+fn FindQueryValue(query String, wanted String) Option<String> {
+    const pairs = texts.Split(query, 38)
+    var index = 0
+    while index < pairs.Len() {
+        const held = splitOnce(texts.Replace(pairs.At(index), "+", " "), "=")
+        index += 1
+        if gio.Utf8Strdown(unescapeUri(held.first)) != wanted { continue }
+        return .Some(unescapeUri(held.second))
+    }
+    .None
+}
+
+fn QueryValue(query String, wanted String) String { textOr(FindQueryValue(query, wanted), "") }
+
+fn parseMailto(value String) Content {
+    const parts = splitOnce(After(value, 7), "?")
+    var content = newContent(.Email, value)
+    const to = unescapeUri(parts.first)
+    content.add("to", Tr("To"), to)
+    if parts.split {
+        const query = text.Copy(parts.second)
+        content.add("cc", Tr("Cc"), QueryValue(query, "cc"))
+        content.add("subject", Tr("Subject"), QueryValue(query, "subject"))
+        content.add("body", Tr("Message"), QueryValue(query, "body"))
+    }
+    content.Title = if to != "" { to } else { content.firstOf(["subject"], Tr("Email")) }
+    content.Url = text.Copy(value)
+    content
+}
+
+fn parseMatmsg(value String) Option<Content> {
+    var to = ""
+    var subject = ""
+    var body = ""
+    keyValues(After(value, 7)).Each(fn(index i32, held pair) void capture(&to, &subject, &body) {
+        discard index
+        if held.key == "TO" { to = Unescape(held.value) }
+        if held.key == "SUB" { subject = Unescape(held.value) }
+        if held.key == "BODY" { body = Unescape(held.value) }
+    })
+    if to == "" && subject == "" && body == "" return .None
+    var content = newContent(.Email, value)
+    content.add("to", Tr("To"), to)
+    content.add("subject", Tr("Subject"), subject)
+    content.add("body", Tr("Message"), body)
+    content.Url = PayloadMailto(to, subject, body)
+    content.Title = if to != "" { to } else { Tr("Email") }
+    .Some(content)
+}
+
+fn parseTel(value String) Option<Content> {
+    const number = texts.TrimSpace(unescapeUri(After(value, 4)))
+    if number == "" return .None
+    var content = newContent(.Phone, value)
+    content.add("phone", Tr("Number"), number)
+    content.Title = number
+    content.Url = text.Copy(value)
+    .Some(content)
+}
+
+fn parseSms(value String) Option<Content> {
+    const parts = splitOnce(value, ":")
+    const rest = text.Copy(parts.second)
+    var number = ""
+    var body = ""
+    if gio.Utf8Strdown(parts.first) == "sms" {
+        const asked = splitOnce(rest, "?")
+        body = QueryValue(asked.second, "body")
+        number = unescapeUri(asked.first)
+    } else {
+        const asked = splitOnce(rest, ":")
+        number = text.Copy(asked.first)
+        body = text.Copy(asked.second)
+    }
+    const target = texts.TrimSpace(number)
+    if target == "" && texts.TrimSpace(body) == "" return .None
+    var content = newContent(.Sms, value)
+    content.add("phone", Tr("To"), target)
+    content.add("body", Tr("Message"), body)
+    content.Url = PayloadSms(target, body)
+    content.Title = if target != "" { target } else { Tr("Text Message") }
+    .Some(content)
+}
+
+fn parseOtp(value String) Option<Content> {
+    const address = gio.ParseUri(value) else { return .None }
+    const host = textOr(address.Host, "")
+    const kind = gio.Utf8Strdown(host)
+    if kind != "totp" && kind != "hotp" return .None
+    const timed = kind == "totp"
+    const label = if text.StartsWith(address.Path, "/") { After(address.Path, 1) } else { text.Copy(address.Path) }
+    const named = splitOnce(label, ":")
+    var issuer = ""
+    var account = text.Copy(label)
+    if named.split {
+        issuer = texts.TrimSpace(named.first)
+        account = texts.TrimSpace(named.second)
+    }
+    const query = textOr(address.Query, "")
+    const given = texts.TrimSpace(QueryValue(query, "issuer"))
+    if given != "" { issuer = given }
+    const secret = QueryValue(query, "secret")
+    if texts.TrimSpace(secret) == "" return .None
+    var content = newContent(.Otp, value)
+    content.add("issuer", Tr("Service"), issuer)
+    content.add("account", Tr("Account"), account)
+    content.Fields.Push(plainField("type", Tr("Type"), if timed { Tr("Time-based (TOTP)") } else { Tr("Counter-based (HOTP)") }))
+    content.addSecret("secret", Tr("Secret Key"), secret)
+    content.add("digits", Tr("Digits"), QueryValue(query, "digits"))
+    content.add("algorithm", Tr("Algorithm"), gio.Utf8Strup(QueryValue(query, "algorithm")))
+    if timed {
+        match FindQueryValue(query, "period") {
+            Some(period): { content.add("period", Tr("Period"), i18n.Fill1(Tr("%s seconds"), period)) }
+            None: {}
+        }
+    } else { content.add("counter", Tr("Counter"), QueryValue(query, "counter")) }
+    content.Title = otpTitle(issuer, account)
+    .Some(content)
+}
+
+fn otpTitle(issuer String, account String) String {
+    if issuer != "" && account != "" return issuer + " (" + account + ")"
+    if issuer != "" return text.Copy(issuer)
+    if account != "" return text.Copy(account)
+    Tr("Two-Factor Account")
+}
+
+fn parseUrl(value String) Option<Content> {
+    if text.Contains(value, " ") || text.Contains(value, "\n") || text.Contains(value, "\t") return .None
+    const known = starts(value, "http://") || starts(value, "https://") || starts(value, "ftp://")
+    if !known && !starts(value, "www.") return .None
+    const candidate = if known { text.Copy(value) } else { "https://" + value }
+    const address = gio.ParseUri(candidate) else { return .None }
+    const host = textOr(address.Host, "")
+    if host == "" || (!text.Contains(host, ".") && host != "localhost") return .None
+    var content = newContent(.Url, value)
+    content.add("url", Tr("Address"), candidate)
+    content.add("host", Tr("Website"), host)
+    content.Url = candidate
+    content.Title = host
+    .Some(content)
+}

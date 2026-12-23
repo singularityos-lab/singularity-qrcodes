@@ -1,0 +1,140 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+import sit.gio
+import std.text
+
+fn contactsAppId() String { "dev.sinty.contacts.desktop" }
+
+fn pickerButton(label String) sit.Button {
+    const button = sit.NewButtonWithLabel(label)
+    button.AddCssClass("pill")
+    button.AddCssClass("suggested-action")
+    button.SetHalign(.Center)
+    button
+}
+
+fn openContacts(window sit.Window) bool {
+    const app = sinty.AppById(contactsAppId()) else { return false }
+    app.LaunchUris(col.NewVec<String>(), window.GetDisplay().GetAppLaunchContext()) else problem {
+        sit.Warning("", "qrcodes: " + problem.Message)
+    }
+    true
+}
+
+struct contactRows {
+    cards col.Vec<ContactCard>
+    chosen fn(ContactCard) void
+}
+
+@threadlocal
+var openPicker Option<contactRows> = .None
+
+fn chooseCard(index i32) void {
+    const rows = openPicker.Edit(fn(&open Option<contactRows>) Option<contactRows> { replace open with .None }) else { return }
+    const contactRows { cards chosen } = rows
+    if index < 0 || index >= cards.Len() return
+    chosen(col.At<ContactCard>(cards, index))
+}
+
+fn pickerMatches(query String) col.Vec<i32> {
+    openPicker.With(fn(open Option<contactRows>) col.Vec<i32> capture(query) {
+        var found = col.NewVec<i32>()
+        match open {
+            Some(rows): rows.cards.Each(fn(index i32, card ContactCard) void capture(query, &found) {
+                if card.Matches(query) { found.Push(index) }
+            })
+            None: {}
+        }
+        found
+    })
+}
+
+fn pickerCard(index i32) ContactCard {
+    openPicker.With(fn(open Option<contactRows>) ContactCard capture(index) {
+        match open {
+            Some(rows): col.At<ContactCard>(rows.cards, index)
+            None: newContactCard("")
+        }
+    })
+}
+
+/// Asks for one of the contacts and hands it to the handler.
+fn PickContact(parent sit.Window, $cards col.Vec<ContactCard>, $chosen fn(ContactCard) void) void {
+    const empty = cards.Len() == 0
+    var pending Option<contactRows> = .Some(contactRows { cards = $cards chosen = $chosen })
+    openPicker.Edit(fn(&open Option<contactRows>) void capture(&pending) { open = replace pending with .None })
+    const dialog = sinty.NewAppDialog(parent, Tr("Choose a Contact"), 440, true)
+    const window = dialog.Window
+    window.SetDefaultSize(440, 560)
+
+    if empty {
+        const page = sinty.NewStatusPage("x-office-addressbook", Tr("No Contacts"), "")
+        page.Root.SetVexpand(true)
+        if sinty.AppById(contactsAppId()).IsSome() {
+            const open = pickerButton(Tr("Open Contacts"))
+            discard open.OnClicked(fn() void capture(window, dialog) { if openContacts(window) { dialog.CloseDialog() } })
+            page.SetChild(.Some(open.AsWidget()))
+        }
+        dialog.Content.Append(page.Root)
+        dialog.OpenDialog()
+        return
+    }
+
+    const box = sit.NewBox(.Vertical, 12)
+    box.SetVexpand(true)
+    box.SetMarginStart(18)
+    box.SetMarginEnd(18)
+    box.SetMarginTop(6)
+    box.SetMarginBottom(18)
+    const search = sinty.NewSearchEntry(Tr("Search by name, email or phone"))
+    box.Append(search.Root)
+    const entry = search.Entry
+    const results = sit.NewStack()
+    results.SetVexpand(true)
+    const group = sinty.NewPreferencesGroup("")
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    scroll.SetChild(group.Root)
+    discard results.AddNamed(scroll, "list")
+    const missing = sinty.NewStatusPage("system-search", Tr("No Matching Contacts"), "")
+    const clear = pickerButton(Tr("Clear Search"))
+    discard clear.OnClicked(fn() void capture(entry) { entry.SetText("") })
+    missing.SetChild(.Some(clear.AsWidget()))
+    discard results.AddNamed(missing.Root, "none")
+    box.Append(results)
+    dialog.Content.Append(box)
+
+    const fill = fn(query String) void capture(group, results, dialog) {
+        group.Clear()
+        const shown = pickerMatches(query)
+        shown.Each(fn(at i32, index i32) void capture(group, dialog) {
+            discard at
+            const card = pickerCard(index)
+            const detail = card.Detail()
+            const subtitle = if detail != "" { i18n.Fill2("%s, %s", detail, card.Source) } else { text.Copy(card.Source) }
+            const row = sinty.NewActionRow(card.DisplayName(), subtitle)
+            row.SetIconName("avatar-default-symbolic")
+            row.OnActivated(fn() void capture(index, dialog) {
+                chooseCard(index)
+                dialog.CloseDialog()
+            })
+            group.AddRow(row.Row)
+        })
+        results.SetVisibleChildName(if shown.Len() > 0 { "list" } else { "none" })
+    }
+    fill("")
+    discard entry.OnSearchChanged(fn() void capture(entry, $fill) { fill(entry.GetText()) })
+    discard entry.OnActivate(fn() void capture(entry, dialog) {
+        const shown = pickerMatches(entry.GetText())
+        if shown.Len() == 0 return
+        chooseCard(col.IntAt(shown, 0))
+        dialog.CloseDialog()
+    })
+    dialog.OpenDialog()
+    discard entry.GrabFocus()
+}

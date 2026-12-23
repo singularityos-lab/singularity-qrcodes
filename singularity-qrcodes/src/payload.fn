@@ -1,0 +1,91 @@
+package main
+
+import sinty.qr
+import sit.gio as gio
+import std.text
+import texts
+
+/// The fields of a contact code.
+struct ContactInfo {
+    Name String
+    Org String
+    Phone String
+    Email String
+    Url String
+    Address String
+    Note String
+
+    fn IsEmpty(self) bool {
+        texts.TrimSpace(self.Name + self.Org + self.Phone + self.Email + self.Url + self.Address + self.Note) == ""
+    }
+}
+
+fn NewContactInfo() ContactInfo {
+    ContactInfo { Name = "" Org = "" Phone = "" Email = "" Url = "" Address = "" Note = "" }
+}
+
+fn PayloadWifi(info WifiInfo) String { qr.WifiPayload(info.Ssid, info.Security, info.Password, info.Hidden) }
+
+fn vcardEscape(value String) String {
+    const slashes = texts.Replace(value, "\\", "\\\\")
+    const commas = texts.Replace(slashes, ",", "\\,")
+    const parts = texts.Replace(commas, ";", "\\;")
+    const lines = texts.Replace(parts, "\r\n", "\n")
+    texts.Replace(lines, "\n", "\\n")
+}
+
+fn vcardLine(start String, value String, end String) String {
+    const held = texts.TrimSpace(value)
+    if held == "" return ""
+    start + vcardEscape(held) + end + "\n"
+}
+
+fn lastSpace(value String) i32 {
+    var index = SizeOf(value) - 1
+    while index >= 0 {
+        if DigitAt(value, index) == 32 - 48 return index
+        index -= 1
+    }
+    -1
+}
+
+/// The vCard text of a contact.
+fn PayloadContact(contact ContactInfo) String {
+    const name = texts.TrimSpace(contact.Name)
+    const space = lastSpace(name)
+    const given = if space > 0 { texts.TrimSpace(Piece(name, 0, space)) } else { text.Copy(name) }
+    const family = if space > 0 { texts.TrimSpace(After(name, space + 1)) } else { "" }
+    "BEGIN:VCARD\nVERSION:3.0\nN:" + vcardEscape(family) + ";" + vcardEscape(given) + ";;;\nFN:" + vcardEscape(name) + "\n" +
+        vcardLine("ORG:", contact.Org, "") +
+        vcardLine("TEL:", contact.Phone, "") +
+        vcardLine("EMAIL:", contact.Email, "") +
+        vcardLine("URL:", contact.Url, "") +
+        vcardLine("ADR:;;", contact.Address, ";;;;") +
+        vcardLine("NOTE:", contact.Note, "") +
+        "END:VCARD"
+}
+
+fn PayloadMailto(to String, subject String, body String) String {
+    var query = texts.NewList()
+    if subject != "" { query.Append("subject=" + gio.UriEscapeString(subject, "", true)) }
+    if body != "" { query.Append("body=" + gio.UriEscapeString(body, "", true)) }
+    const address = "mailto:" + gio.UriEscapeString(to, "@+", true)
+    if query.Len() == 0 return address
+    address + "?" + texts.Join(query, "&")
+}
+
+fn PayloadSms(number String, body String) String {
+    const address = "sms:" + gio.UriEscapeString(number, "+", true)
+    if body == "" return address
+    address + "?body=" + gio.UriEscapeString(body, "", true)
+}
+
+fn ProductSearch(code String, engine String) String {
+    const query = gio.UriEscapeString(texts.TrimSpace(code), "", true)
+    if engine == "google" return "https://www.google.com/search?q=" + query
+    if engine == "bing" return "https://www.bing.com/search?q=" + query
+    if engine == "openfoodfacts" return "https://world.openfoodfacts.org/product/" + query
+    "https://duckduckgo.com/?q=" + query
+}
+
+fn BookLookup(isbn String) String { "https://openlibrary.org/isbn/" + gio.UriEscapeString(texts.TrimSpace(isbn), "", true) }

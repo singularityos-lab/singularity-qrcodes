@@ -1,0 +1,398 @@
+package main
+
+import sinty.collections as col
+import sinty.i18n
+import std.format
+import std.text
+import texts
+
+/// Text below a barcode, between two module positions.
+struct TextRun implements col.Cloner<TextRun> {
+    Text String
+    Start i32
+    End i32
+
+    fn Clone(self) TextRun { TextRun { Text = text.Copy(self.Text) Start = self.Start End = self.End } }
+}
+
+fn run(value String, start i32, end i32) TextRun { TextRun { Text = text.Copy(value) Start = start End = end } }
+
+/// The bar and space widths of the 107 Code 128 symbols; the last one has a seventh width.
+fn code128Widths() String {
+    "212222222122222221121223121322131222122213122312132212221213221312231212112232122132122231113222123122123221223211221132221231213212223112312131311222321122321221312212322112322211212123212321232121111323131123131321" +
+        "112313132113132311211313231113231311112133112331132131113123113321133121313121211331231131213113213311213131311123311321331121312113312311332111314111221411431111111224111422121124121421141122141221112214112412122114" +
+        "1224111421121422112412112211144131112411121341111112421211421212411142121241121242114112124211124212112121412141214121211111431113411311411141131143114111134113111131411141313111414111312114122112142112322331112"
+}
+
+/// The widths of one Code 128 symbol.
+fn Code128Width(value i32) String { Piece(code128Widths(), value * 6, if value == Code128Stop() { 7 } else { 6 }) }
+
+fn Code128Count() i32 { 107 }
+
+fn Code128StartA() i32 { 103 }
+
+fn Code128StartB() i32 { 104 }
+
+fn Code128StartC() i32 { 105 }
+
+fn Code128Stop() i32 { 106 }
+
+fn MaxCode128() i32 { 80 }
+
+/// The modules of a barcode, with its quiet zones and its text.
+struct Barcode {
+    Format CodeFormat
+    Text String
+    bars String
+    guards String
+    QuietLeft i32
+    QuietRight i32
+    BarHeight i32
+    Runs col.Vec<TextRun>
+
+    fn Clone(self) Barcode {
+        Barcode {
+            Format = self.Format
+            Text = text.Copy(self.Text)
+            bars = text.Copy(self.bars)
+            guards = text.Copy(self.guards)
+            QuietLeft = self.QuietLeft
+            QuietRight = self.QuietRight
+            BarHeight = self.BarHeight
+            Runs = col.CloneVec<TextRun>(self.Runs)
+        }
+    }
+
+    fn Width(self) i32 { SizeOf(self.bars) }
+
+    fn TotalWidth(self) i32 { self.QuietLeft + self.Width() + self.QuietRight }
+
+    fn Bar(self, x i32) bool { DigitAt(self.bars, x) == 1 }
+
+    /// Tells whether a module belongs to a bar that reaches into the text.
+    fn IsGuard(self, x i32) bool { DigitAt(self.guards, x) == 1 }
+
+    /// The modules as ones and zeros.
+    fn Pattern(self) String { text.Copy(self.bars) }
+
+    /// The module after the bar that starts at a position.
+    fn BarEnd(self, start i32) i32 {
+        const guard = self.IsGuard(start)
+        var end = start
+        while end < self.Width() && self.Bar(end) && self.IsGuard(end) == guard { end += 1 }
+        end
+    }
+
+    fn put(&self, pattern String, guard bool) void {
+        self.bars = self.bars + pattern
+        self.guards = self.guards + repeated(if guard { "1" } else { "0" }, SizeOf(pattern))
+    }
+}
+
+fn repeated(value String, count i32) String {
+    var out = ""
+    var at = 0
+    while at < count {
+        out = out + value
+        at += 1
+    }
+    out
+}
+
+fn newBarcode(kind CodeFormat, value String) Barcode {
+    Barcode {
+        Format = kind Text = text.Copy(value) bars = "" guards = "" QuietLeft = 0 QuietRight = 0 BarHeight = 0
+        Runs = col.NewVec<TextRun>()
+    }
+}
+
+fn lCode(digit i32) String { Piece("0001101001100100100110111101010001101100010101111011101101101110001011", digit * 7, 7) }
+
+fn rCode(digit i32) String {
+    const left = lCode(digit)
+    var out = ""
+    var at = 0
+    while at < 7 {
+        out = out + if DigitAt(left, at) == 0 { "1" } else { "0" }
+        at += 1
+    }
+    out
+}
+
+fn gCode(digit i32) String {
+    const right = rCode(digit)
+    var out = ""
+    var at = 6
+    while at >= 0 {
+        out = out + Piece(right, at, 1)
+        at -= 1
+    }
+    out
+}
+
+fn parityOf(first i32) String { Piece("LLLLLLLLGLGGLLGGLGLLGGGLLGLLGGLGGLLGLGGGLLLGLGLGLGLGGLLGGLGL", first * 6, 6) }
+
+/// Checks a product number and adds the check digit when it is missing.
+fn CompleteCode(kind CodeFormat, input String) Result<String, String> {
+    const code = texts.Replace(texts.Replace(texts.TrimSpace(input), " ", ""), "-", "")
+    const digits = kind.Digits()
+    if !GtinAllDigits(code) return .Err(i18n.Fill1(Tr("%s codes hold only digits."), kind.Label()))
+    if SizeOf(code) == digits - 1 return .Ok(code + format.I32(GtinCheckDigit(code)))
+    if SizeOf(code) != digits {
+        return .Err(i18n.Fill3(
+            Tr("%s codes have %d digits, or %d without the check digit."),
+            kind.Label(),
+            format.I32(digits),
+            format.I32(digits - 1)
+        ))
+    }
+    const wanted = GtinCheckDigit(Piece(code, 0, digits - 1))
+    if DigitAt(code, digits - 1) != wanted {
+        return .Err(i18n.Fill1(Tr("The check digit does not match: the last digit should be %d."), format.I32(wanted)))
+    }
+    .Ok(code)
+}
+
+/// Makes a barcode, or says why the text does not fit the format.
+fn EncodeBarcode(kind CodeFormat, input String) Result<Barcode, String> {
+    match kind {
+        EAN13: {
+            const code = CompleteCode(kind, input) else problem { return .Err(problem) }
+            .Ok(ean13(code, false))
+        }
+        UPCA: {
+            const code = CompleteCode(kind, input) else problem { return .Err(problem) }
+            .Ok(ean13("0" + code, true))
+        }
+        EAN8: {
+            const code = CompleteCode(kind, input) else problem { return .Err(problem) }
+            .Ok(ean8(code))
+        }
+        CODE128: code128(input)
+        QR: .Err(Tr("This is not a barcode format."))
+    }
+}
+
+fn ean13(code String, upc bool) Barcode {
+    var made = newBarcode(if upc { .UPCA } else { .EAN13 }, if upc { After(code, 1) } else { text.Copy(code) })
+    const parity = parityOf(DigitAt(code, 0))
+    made.put("101", true)
+    var at = 1
+    while at <= 6 {
+        const digit = DigitAt(code, at)
+        made.put(if Piece(parity, at - 1, 1) == "L" { lCode(digit) } else { gCode(digit) }, upc && at == 1)
+        at += 1
+    }
+    made.put("01010", true)
+    while at <= 12 {
+        made.put(rCode(DigitAt(code, at)), upc && at == 12)
+        at += 1
+    }
+    made.put("101", true)
+    made.BarHeight = 64
+    made.QuietLeft = if upc { 9 } else { 11 }
+    made.QuietRight = if upc { 9 } else { 7 }
+    if upc {
+        made.Runs.Push(run(Piece(code, 1, 1), -8, -1))
+        made.Runs.Push(run(Piece(code, 2, 5), 10, 45))
+        made.Runs.Push(run(Piece(code, 7, 5), 50, 85))
+        made.Runs.Push(run(Piece(code, 12, 1), 96, 103))
+        return made
+    }
+    made.Runs.Push(run(Piece(code, 0, 1), -9, -2))
+    made.Runs.Push(run(Piece(code, 1, 6), 3, 45))
+    made.Runs.Push(run(Piece(code, 7, 6), 50, 92))
+    made
+}
+
+fn ean8(code String) Barcode {
+    var made = newBarcode(.EAN8, code)
+    made.put("101", true)
+    var at = 0
+    while at < 4 {
+        made.put(lCode(DigitAt(code, at)), false)
+        at += 1
+    }
+    made.put("01010", true)
+    while at < 8 {
+        made.put(rCode(DigitAt(code, at)), false)
+        at += 1
+    }
+    made.put("101", true)
+    made.BarHeight = 52
+    made.QuietLeft = 7
+    made.QuietRight = 7
+    made.Runs.Push(run(Piece(code, 0, 4), 3, 31))
+    made.Runs.Push(run(Piece(code, 4, 4), 36, 64))
+    made
+}
+
+enum codeSet {
+    None
+    A
+    B
+    C
+}
+
+fn setRank(set codeSet) i32 {
+    match set {
+        None: 0
+        A: 1
+        B: 2
+        C: 3
+    }
+}
+
+fn byteOf(data String, index i32) i32 { DigitAt(data, index) + 48 }
+
+fn digitRun(data String, from i32) i32 {
+    var count = 0
+    while from + count < SizeOf(data) {
+        const digit = DigitAt(data, from + count)
+        if digit < 0 || digit > 9 return count
+        count += 1
+    }
+    count
+}
+
+fn neededSet(data String, from i32) codeSet {
+    var at = from
+    while at < SizeOf(data) {
+        const code = byteOf(data, at)
+        if code < 32 return .A
+        if code >= 96 return .B
+        at += 1
+    }
+    .B
+}
+
+fn wantedSet(data String, at i32, set codeSet) codeSet {
+    const code = byteOf(data, at)
+    if code < 32 return .A
+    if code >= 96 return .B
+    match set {
+        A: .A
+        B: .B
+        _: neededSet(data, at)
+    }
+}
+
+fn valueIn(set codeSet, code i32) i32 {
+    if setRank(set) == 1 && code < 32 return code + 64
+    code - 32
+}
+
+fn wantsPairs(set codeSet, digits i32, reachesEnd bool, whole i32) bool {
+    match set {
+        None: digits >= 4 || (digits == 2 && whole == 2)
+        C: digits >= 2
+        _: digits >= 6 || (digits >= 4 && reachesEnd)
+    }
+}
+
+fn startValue(set codeSet) i32 {
+    match set {
+        A: Code128StartA()
+        C: Code128StartC()
+        _: Code128StartB()
+    }
+}
+
+fn switchValue(to codeSet) i32 {
+    match to {
+        A: 101
+        C: 99
+        _: 100
+    }
+}
+
+fn checkCode128(input String) Result<void, String> {
+    const size = SizeOf(input)
+    if size == 0 return .Err(Tr("Type the text for the barcode."))
+    if size > MaxCode128() {
+        return .Err(i18n.Fill2(
+            Tr("This is too long for a Code 128 barcode: %d characters, the limit is %d."),
+            format.I32(size),
+            format.I32(MaxCode128())
+        ))
+    }
+    var at = 0
+    while at < size {
+        if byteOf(input, at) > 127 return .Err(Tr("Code 128 holds only basic Latin letters, digits and symbols."))
+        at += 1
+    }
+    .Ok
+}
+
+/// The symbols of a Code 128 barcode, with its start, check and stop symbols.
+fn Code128Values(input String) Result<col.Vec<i32>, String> {
+    checkCode128(input) else problem { return .Err(problem) }
+    const size = SizeOf(input)
+    var values = col.NewVec<i32>()
+    var set codeSet = .None
+    var at = 0
+    while at < size {
+        const digits = digitRun(input, at)
+        const pairs = wantsPairs(set, digits, at + digits == size, size)
+        if pairs && digits % 2 == 1 && setRank(set) != 3 {
+            if setRank(set) == 0 {
+                set = neededSet(input, at)
+                values.Push(startValue(set))
+            }
+            values.Push(valueIn(set, byteOf(input, at)))
+            at += 1
+            continue
+        }
+        if pairs {
+            if setRank(set) == 0 { values.Push(Code128StartC()) }
+            if setRank(set) == 1 || setRank(set) == 2 { values.Push(switchValue(.C)) }
+            set = .C
+            while digitRun(input, at) >= 2 {
+                values.Push(DigitAt(input, at) * 10 + DigitAt(input, at + 1))
+                at += 2
+            }
+            continue
+        }
+        const wanted = wantedSet(input, at, set)
+        if setRank(set) != setRank(wanted) {
+            values.Push(if setRank(set) == 0 { startValue(wanted) } else { switchValue(wanted) })
+            set = wanted
+        }
+        values.Push(valueIn(set, byteOf(input, at)))
+        at += 1
+    }
+    var sum = 0
+    values.Each(fn(index i32, value i32) void capture(&sum) { sum += if index == 0 { value } else { index * value } })
+    values.Push(sum % 103)
+    values.Push(Code128Stop())
+    .Ok(values)
+}
+
+fn code128(input String) Result<Barcode, String> {
+    const values = Code128Values(input) else problem { return .Err(problem) }
+    var bars = ""
+    values.Each(fn(index i32, value i32) void capture(&bars) {
+        discard index
+        const widths = Code128Width(value)
+        var at = 0
+        while at < SizeOf(widths) {
+            bars = bars + repeated(if at % 2 == 0 { "1" } else { "0" }, DigitAt(widths, at))
+            at += 1
+        }
+    })
+    var made = newBarcode(.CODE128, input)
+    made.put(bars, false)
+    const width = made.Width()
+    made.BarHeight = if width / 5 > 40 { width / 5 } else { 40 }
+    made.QuietLeft = 10
+    made.QuietRight = 10
+    var shown = ""
+    var at = 0
+    while at < SizeOf(input) {
+        const code = byteOf(input, at)
+        shown = shown + if code < 32 || code == 127 { " " } else { Piece(input, at, 1) }
+        at += 1
+    }
+    made.Runs.Push(run(texts.TrimSpace(shown), 0, width))
+    .Ok(made)
+}

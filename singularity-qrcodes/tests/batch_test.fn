@@ -1,0 +1,48 @@
+package main
+
+import sinty.collections as col
+import texts
+
+test "csv field" {
+    expect(CsvField("plain") == "plain")
+    expect(CsvField("a,b") == "\"a,b\"")
+    expect(CsvField("say \"hi\"") == "\"say \"\"hi\"\"\"")
+    expect(CsvField("two\nlines") == "\"two\nlines\"")
+    expect(CsvField(" padded") == "\" padded\"")
+    expect(CsvField("") == "")
+    expect(CsvField("Caffè ☕") == "Caffè ☕")
+}
+
+test "csv formula guard" {
+    expect(CsvField("=HYPERLINK(\"x\")") == "\"'=HYPERLINK(\"\"x\"\")\"")
+    expect(CsvField("+1 555") == "'+1 555")
+    expect(CsvField("@cmd") == "'@cmd")
+    expect(CsvField("-2") == "'-2")
+    expect(CsvField("4006381333931") == "4006381333931")
+}
+
+test "csv document" {
+    var groups = col.NewVec<ScanGroup>()
+    var shelf = NewScanGroup("shelf, left.jpg")
+    shelf.Codes.Push(NewDecoded(.EAN13, "4006381333931"))
+    shelf.Codes.Push(NewDecoded(.QR, "WIFI:T:WPA;S:Home;P:pw;;"))
+    groups.Push($shelf)
+    groups.Push(NewScanGroup("blank.png"))
+    var broken = NewScanGroup("broken.png")
+    broken.Error = "The file is not a picture QR Codes can open."
+    groups.Push($broken)
+    var label = NewScanGroup("label.png")
+    label.Codes.Push(NewDecoded(.CODE128, "https://example.org/a,b"))
+    groups.Push($label)
+    expect(CsvCount(groups) == 3)
+    const document = CsvDocument(groups)
+    const lines = texts.Split(texts.Replace(document, "\r\n", "\r"), 13)
+    expect(lines.Len() == 7)
+    expect(lines.At(0) == "File,Format,Type,Content")
+    expect(lines.At(1) == "\"shelf, left.jpg\",EAN-13,Product Code,4006381333931")
+    expect(lines.At(2) == "\"shelf, left.jpg\",QR Code,Wi-Fi Network,WIFI:T:WPA;S:Home;P:pw;;")
+    expect(lines.At(3) == "blank.png,,No code found,")
+    expect(lines.At(4) == "broken.png,,The file is not a picture QR Codes can open.,")
+    expect(lines.At(5) == "label.png,Code 128,Web Link,\"https://example.org/a,b\"")
+    expect(lines.At(6) == "")
+}

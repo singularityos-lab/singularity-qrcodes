@@ -1,0 +1,73 @@
+package main
+
+import sinty
+
+fn settingsFor(ssid String, security String, password String, hidden bool) sinty.Variant {
+    NetworkSettings(wifi(ssid, security, password, hidden), "uuid-1")
+}
+
+fn valueOf(settings sinty.Variant, group String, key String) String {
+    const values = settings.Lookup(group) else { return "" }
+    values.LookupText(key, "")
+}
+
+test "network settings for WPA" {
+    const settings = settingsFor("Café ☕", "WPA", "hunter22", false)
+    expect(valueOf(settings, "connection", "id") == "Café ☕")
+    expect(valueOf(settings, "connection", "type") == "802-11-wireless")
+    expect(valueOf(settings, "connection", "uuid") == "uuid-1")
+    expect(valueOf(settings, "802-11-wireless", "mode") == "infrastructure")
+    const wireless = settings.Lookup("802-11-wireless") else { panic("no wireless settings") }
+    expect(wireless.Lookup("hidden").IsNone())
+    const name = wireless.Lookup("ssid") else { panic("no name") }
+    expect(name.Is("ay") && name.Len() == 9)
+    expect(valueOf(settings, "802-11-wireless-security", "key-mgmt") == "wpa-psk")
+    expect(valueOf(settings, "802-11-wireless-security", "psk") == "hunter22")
+}
+
+test "network settings for an open hidden network" {
+    const settings = settingsFor("Lobby", "nopass", "", true)
+    expect(settings.Lookup("802-11-wireless-security").IsNone())
+    const wireless = settings.Lookup("802-11-wireless") else { panic("no wireless settings") }
+    const hidden = wireless.Lookup("hidden") else { panic("not hidden") }
+    expect(hidden.Bool())
+}
+
+test "network settings for WPA3" {
+    const settings = settingsFor("New", "SAE", "pw", false)
+    expect(valueOf(settings, "802-11-wireless-security", "key-mgmt") == "sae")
+    expect(valueOf(settings, "802-11-wireless-security", "psk") == "pw")
+}
+
+fn wepKind(password String) u32 {
+    const security = settingsFor("Old", "WEP", password, false).Lookup("802-11-wireless-security") else { panic("no security") }
+    expect(security.LookupText("key-mgmt", "") == "none")
+    expect(security.LookupText("wep-key0", "") == password)
+    const kind = security.Lookup("wep-key-type") else { panic("no key type") }
+    kind.Uint32()
+}
+
+test "network settings for WEP" {
+    expect(wepKind("0123456789") == 1)
+    expect(wepKind("a long passphrase") == 2)
+    expect(WepIsKey("abcde"))
+    expect(WepIsKey("0123456789abcdef0123456789"))
+    expect(!WepIsKey("012345678g"))
+    expect(!WepIsKey("toolongforakeybutnotphrase"))
+}
+
+test "network settings from a scanned code" {
+    const settings = NetworkSettings(wifiOf(ParseContent("WIFI:T:WPA;S:Home\\;Net;P:pa\\:ss;H:true;;")), "u")
+    expect(valueOf(settings, "connection", "id") == "Home;Net")
+    expect(valueOf(settings, "802-11-wireless-security", "psk") == "pa:ss")
+}
+
+test "a shared network reads back" {
+    const info = wifi("Caffè; \"Wi,Fi\"", "WPA", "p:w;d\\", false)
+    const payload = PayloadWifi(info)
+    expect(payload == "WIFI:T:WPA;S:Caffè\\; \\\"Wi\\,Fi\\\";P:p\\:w\\;d\\\\;;")
+    const read = wifiOf(ParseContent(payload))
+    expect(read.Ssid == info.Ssid && read.Password == info.Password)
+    expect(PayloadWifi(wifi("Open Cafe", "nopass", "ignored", false)) == "WIFI:T:nopass;S:Open Cafe;;")
+    expect(PayloadWifi(wifi("Hidden", "SAE", "pw", true)) == "WIFI:T:SAE;S:Hidden;P:pw;H:true;;")
+}

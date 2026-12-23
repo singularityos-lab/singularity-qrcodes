@@ -1,0 +1,1410 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.qr
+import sit
+import sit.gio
+import std.bytes
+import std.format
+import std.path
+import std.text
+import texts
+
+fn authenticatorId() String { "dev.sinty.authenticator.desktop" }
+
+/// The parts of a QR Codes window that change.
+struct QrWindow {
+    app sinty.AppWindow
+    stack sit.Stack
+    copyBubble sit.Button
+    againBubble sit.Button
+    pngBubble sit.Button
+    svgBubble sit.Button
+    clearBubble sit.Button
+    csvBubble sit.Button
+    cameraStack sit.Stack
+    cameraPicture sit.Picture
+    cameraError sinty.StatusPage
+    busyPage sinty.StatusPage
+    busyCancel sit.Button
+    nocodePage sinty.StatusPage
+    resultTitle sit.Label
+    resultIcon sit.Image
+    resultKind sit.Label
+    resultCode CodeView
+    resultActions sit.Box
+    resultBack sit.Button
+    resultDetails sinty.PreferencesGroup
+    resultRaw sit.Label
+    codesTitle sit.Label
+    codesSubtitle sit.Label
+    codesGroups sit.Box
+    shareCode CodeView
+    shareName sit.Label
+    shareDetail sit.Label
+    sharePassword sinty.ActionRow
+    shareReveal sit.Button
+    kindSwitcher sinty.Switcher
+    form CreateForm
+    historyGroup sinty.PreferencesGroup
+    historyStack sit.Stack
+    historyError sit.Label
+}
+
+struct windowState {
+    window Option<QrWindow>
+    rows col.Map<sinty.SidebarRow>
+    current Option<Content>
+    fromHistory bool
+    lastSource String
+    groups col.Vec<ScanGroup>
+    note String
+    shared Option<qr.Code>
+    sharedInfo Option<WifiInfo>
+    level qr.Level
+    created Option<qr.Code>
+    createdBar Option<Barcode>
+    createdText String
+    update u32
+    batch u32
+    stopped u32
+}
+
+@threadlocal
+var windowStates col.Map<windowState> = col.NewMap<windowState>()
+
+fn stateKey(window sit.Window) String {
+    const id = window.Id()
+    format.U32(id.Slot) + ":" + format.U32(id.Generation)
+}
+
+fn editState(window sit.Window, change fn(&windowState) void) void {
+    const key = stateKey(window)
+    windowStates.Edit(fn(&all col.Map<windowState>) void capture(key, change) { discard all.Edit(key, change) })
+}
+
+fn textState(window QrWindow, read fn(windowState) String) String {
+    var found = ""
+    editState(window.app.Window, fn(&state windowState) void capture(read, &found) { found = read(state) })
+    found
+}
+
+fn alive(window QrWindow) bool {
+    const key = stateKey(window.app.Window)
+    windowStates.With(fn(all col.Map<windowState>) bool capture(key) { all.Has(key) })
+}
+
+/// The QR Codes window behind a window of the application, if it is one.
+fn FindQrWindow(window sit.Window) Option<QrWindow> {
+    var found Option<QrWindow> = .None
+    editState(window, fn(&state windowState) void capture(&found) { found = state.window })
+    found
+}
+
+fn lastSource(window QrWindow) String { textState(window, fn(state windowState) String { text.Copy(state.lastSource) }) }
+
+fn setLastSource(window QrWindow, source String) void {
+    editState(window.app.Window, fn(&state windowState) void capture(source) { state.lastSource = text.Copy(source) })
+}
+
+fn currentContent(window QrWindow) Option<Content> {
+    var found Option<Content> = .None
+    editState(window.app.Window, fn(&state windowState) void capture(&found) {
+        match state.current {
+            Some(content): { found = .Some(content.Copy()) }
+            None: {}
+        }
+    })
+    found
+}
+
+fn currentFromHistory(window QrWindow) bool {
+    var found = false
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = state.fromHistory })
+    found
+}
+
+fn setFromHistory(window QrWindow, value bool) void {
+    editState(window.app.Window, fn(&state windowState) void capture(value) { state.fromHistory = value })
+}
+
+fn scannedGroups(window QrWindow) col.Vec<ScanGroup> {
+    var found = col.NewVec<ScanGroup>()
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = col.CloneVec<ScanGroup>(state.groups) })
+    found
+}
+
+fn setGroups(window QrWindow, groups col.Vec<ScanGroup>, note String) void {
+    editState(window.app.Window, fn(&state windowState) void capture(groups, note) {
+        state.groups = col.CloneVec<ScanGroup>(groups)
+        state.note = text.Copy(note)
+    })
+}
+
+fn sharedNetwork(window QrWindow) Option<WifiInfo> {
+    var found Option<WifiInfo> = .None
+    editState(window.app.Window, fn(&state windowState) void capture(&found) {
+        match state.sharedInfo {
+            Some(info): { found = .Some(info.Copy()) }
+            None: {}
+        }
+    })
+    found
+}
+
+fn copyCode(code Option<qr.Code>) Option<qr.Code> {
+    match code {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
+fn sharedCode(window QrWindow) Option<qr.Code> {
+    var found Option<qr.Code> = .None
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = copyCode(state.shared) })
+    found
+}
+
+fn madeCode(window QrWindow) Option<qr.Code> {
+    if pageName(window) == "share" return sharedCode(window)
+    var found Option<qr.Code> = .None
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = copyCode(state.created) })
+    found
+}
+
+fn createdBar(window QrWindow) Option<Barcode> {
+    var found Option<Barcode> = .None
+    editState(window.app.Window, fn(&state windowState) void capture(&found) {
+        match state.createdBar {
+            Some(bar): { found = .Some(bar.Clone()) }
+            None: {}
+        }
+    })
+    found
+}
+
+fn madeBar(window QrWindow) Option<Barcode> {
+    if pageName(window) == "share" return .None
+    createdBar(window)
+}
+
+fn createdText(window QrWindow) String { textState(window, fn(state windowState) String { text.Copy(state.createdText) }) }
+
+fn pageName(window QrWindow) String { window.stack.GetVisibleChildName() }
+
+fn historyCount() i32 { WithHistory<i32>(fn(&history History) i32 { history.Items.Len() }) }
+
+fn sectionOf(window QrWindow, name String) String {
+    if name == "result" && currentFromHistory(window) return "history"
+    if name == "camera" || name == "result" || name == "busy" || name == "nocode" || name == "codes" return "scan"
+    if name == "create" || name == "share" return "create-home"
+    text.Copy(name)
+}
+
+fn copyHint(name String) String {
+    if name == "create" || name == "share" return Tr("Copy Image (Ctrl+Shift+C)")
+    if name == "codes" return Tr("Copy All (Ctrl+Shift+C)")
+    Tr("Copy Text (Ctrl+Shift+C)")
+}
+
+fn showPage(window QrWindow, name String) void {
+    if name != "camera" && CameraRunning() { StopCamera() }
+    window.stack.SetVisibleChildName(name)
+    window.app.SetSidebarVisible(name != "welcome")
+    const section = sectionOf(window, name)
+    editState(window.app.Window, fn(&state windowState) void capture(section) {
+        state.rows.Each(fn(id String, row sinty.SidebarRow) void capture(section) { row.SetActive(id == section) })
+    })
+    const makes = name == "create" || name == "share"
+    window.copyBubble.SetVisible(name == "result" || name == "codes" || makes)
+    window.copyBubble.SetTooltipText(copyHint(name))
+    window.againBubble.SetVisible(ScanAvailable() && (name == "result" || name == "nocode" || name == "codes") && lastSource(window) != "")
+    window.pngBubble.SetVisible(makes)
+    window.svgBubble.SetVisible(makes)
+    window.clearBubble.SetVisible(name == "history")
+    window.csvBubble.SetVisible(name == "codes")
+    window.kindSwitcher.Root.SetVisible(name == "create")
+    if name != "result" { setFromHistory(window, false) }
+    syncActions(window)
+    if name != "create" return
+    window.form.options.Root.SetVisible(window.form.kinds.GetVisibleChildName() != "barcode")
+    updateCreated(window)
+    discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(window) {
+        if alive(window) && window.form.kinds.GetVisibleChildName() == "text" { discard window.form.words.GrabFocus() }
+        false
+    })
+}
+
+fn syncActions(window QrWindow) void {
+    const name = pageName(window)
+    const groups = scannedGroups(window)
+    const makes = name == "create" && (madeCode(window).IsSome() || createdBar(window).IsSome())
+    const canSave = makes || (name == "share" && sharedCode(window).IsSome())
+    window.pngBubble.SetSensitive(canSave)
+    window.svgBubble.SetSensitive(canSave)
+    window.app.EnableCommand("save-png", canSave)
+    window.app.EnableCommand("save-svg", canSave)
+    const listed = name == "codes" && groups.Len() > 0
+    const hasCodes = name == "codes" && CsvCount(groups) > 0
+    const canCopy = (name == "result" && currentContent(window).IsSome()) || canSave || hasCodes
+    window.copyBubble.SetSensitive(canCopy)
+    window.app.EnableCommand("copy", canCopy)
+    window.app.EnableCommand("scan-again", window.againBubble.GetVisible())
+    window.csvBubble.SetSensitive(hasCodes || listed)
+    window.app.EnableCommand("export-csv", listed)
+    const hasHistory = historyCount() > 0
+    window.clearBubble.SetSensitive(hasHistory)
+    window.app.EnableCommand("clear-history", hasHistory)
+}
+
+fn showError(window QrWindow, title String, message String) void {
+    sinty.NewMessageDialog(window.app.Window, title, "dialog-error-symbolic", message, "").Present()
+}
+
+fn showToast(window QrWindow, message String) void {
+    window.app.DismissToast()
+    window.app.AddToast(sinty.Toast { Title = text.Copy(message) Action = "" ActionCode = 0 Seconds = 3 })
+}
+
+fn copyText(window QrWindow, value String, message String) void {
+    window.app.Window.GetClipboard().SetText(value)
+    showToast(window, message)
+}
+
+fn mask(value String) String {
+    const letters = codeCount(value)
+    var left = if letters < 8 { 8 } else { letters }
+    if left > 24 { left = 24 }
+    var hidden = ""
+    while left > 0 {
+        hidden = hidden + "*"
+        left -= 1
+    }
+    hidden
+}
+
+fn codeCount(value String) i32 {
+    const size = text.ByteLen(value)
+    var count = 0
+    var at u64 = 0
+    while at < size {
+        const width = texts.RuneAt(value, at).Width
+        at += width
+        count += 1
+    }
+    count
+}
+
+fn startCamera(window QrWindow) void {
+    if !ScanAvailable() return
+    showPage(window, "camera")
+    window.cameraStack.SetVisibleChildName("starting")
+    const paintable = sit.NewLivePaintable()
+    window.cameraPicture.SetPaintable(paintable)
+    StartCamera(paintable, fn(event CameraEvent) void capture(window) {
+        if !alive(window) return
+        match event {
+            Frame: {
+                if window.cameraStack.GetVisibleChildName() != "live" { window.cameraStack.SetVisibleChildName("live") }
+            }
+            Decoded(codes): {
+                StopCamera()
+                showDecoded(window, codes, "camera", Tr("Camera"))
+            }
+            Failed(message): cameraFailed(window, message)
+        }
+    }, fn(problem CameraProblem) void capture(window) {
+        if !alive(window) return
+        match problem {
+            Cancelled: showPage(window, "scan")
+            Message(message): cameraFailed(window, message)
+        }
+    })
+}
+
+fn cameraFailed(window QrWindow, message String) void {
+    if pageName(window) != "camera" return
+    window.cameraError.SetDescription(message)
+    window.cameraStack.SetVisibleChildName("error")
+}
+
+fn imageDialog(title String) sit.FileDialog {
+    const dialog = sit.NewFileDialog()
+    dialog.SetTitle(title)
+    const images = sit.NewFileFilter()
+    images.SetName(Tr("Images"))
+    images.AddMimeType("image/*")
+    dialog.SetFilters([images])
+    dialog.SetDefaultFilter(images)
+    match gio.GetUserSpecialDir(.Pictures) {
+        Some(folder): dialog.SetInitialFolder(folder)
+        None: {}
+    }
+    dialog
+}
+
+fn openImage(window QrWindow) void {
+    if !ScanAvailable() return
+    imageDialog(Tr("Scan an Image")).OpenAsync(.Some(window.app.Window), .None,
+        fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture(window) {
+            const file = asked.OpenFinish($result) else { return }
+            if alive(window) { scanFile(window, file, "image") }
+        })
+}
+
+fn openBatch(window QrWindow) void {
+    if !ScanAvailable() return
+    imageDialog(Tr("Scan Several Images")).OpenMultipleAsync(.Some(window.app.Window), .None,
+        fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture(window) {
+            const chosen = asked.OpenMultipleFinish($result) else { return }
+            if !alive(window) return
+            var left = chosen
+            var files = texts.NewList()
+            while true {
+                const file = left.PopFront() else { break }
+                files.Append($file)
+            }
+            ScanFiles(window, files)
+        })
+}
+
+/// Reads the codes of a picture, or of several together.
+fn ScanFiles(window QrWindow, files texts.List) void {
+    if !ScanAvailable() || files.Len() == 0 return
+    if files.Len() == 1 {
+        scanFile(window, files.At(0), "image")
+        return
+    }
+    scanBatch(window, files)
+}
+
+fn portalMessage(problem sinty.PortalProblem) String {
+    match problem {
+        Unsupported: Tr("Taking screenshots is not supported by the desktop portal on this system.")
+        Cancelled: ""
+        Denied: Tr("Access was denied.")
+        Refused: Tr("The screenshot could not be taken.")
+        Missing: Tr("The desktop portal did not return a screenshot.")
+        Failed(message): text.Copy(message)
+    }
+}
+
+/// Reads the codes of a part of the screen the user selects.
+fn ScanScreenshot(window QrWindow) void {
+    if !ScanAvailable() return
+    sinty.NewPortalRequest().Screenshot("", fn($answer Result<String, sinty.PortalProblem>) void capture(window) {
+        if !alive(window) return
+        const uri = answer else problem {
+            const message = portalMessage(problem)
+            if message != "" { showError(window, Tr("Can't Take a Screenshot"), message) }
+            return
+        }
+        scanFile(window, sinty.PathFromUri(uri), "screenshot")
+    })
+}
+
+fn localFiles(uris String) texts.List {
+    const lines = texts.Lines(uris)
+    var files = texts.NewList()
+    var at = 0
+    while at < lines.Len() {
+        const file = sinty.PathFromUri(lines.At(at))
+        files.Append(if file == "" { lines.At(at) } else { file })
+        at += 1
+    }
+    files
+}
+
+fn scanClipboard(window QrWindow) void {
+    if !ScanAvailable() return
+    const clipboard = window.app.Window.GetClipboard()
+    const formats = clipboard.GetFormats()
+    if formats.ContainGtype(sit.ContentTypeTexture()) {
+        clipboard.ReadTexture(fn(texture Option<sit.Texture>) void capture(window) {
+            if !alive(window) return
+            const picture = texture else {
+                showToast(window, Tr("Couldn't read the picture in the clipboard"))
+                return
+            }
+            scanTexture(window, picture, "clipboard")
+        })
+        return
+    }
+    if !formats.ContainGtype(sit.ContentTypeFileList()) {
+        showToast(window, Tr("The clipboard does not hold a picture"))
+        return
+    }
+    clipboard.ReadValue(sit.ContentTypeFileList(), fn($value Option<sit.ContentValue>) void capture(window) {
+        if !alive(window) return
+        const found = value else {
+            showToast(window, Tr("The clipboard does not hold a picture"))
+            return
+        }
+        const files = localFiles(found.Uris)
+        if files.Len() > 1 {
+            scanBatch(window, files)
+            return
+        }
+        if files.Len() == 1 {
+            scanFile(window, files.At(0), "clipboard")
+            return
+        }
+        showToast(window, Tr("The clipboard does not hold a picture"))
+    })
+}
+
+fn readError(problem ScanProblem) String {
+    match problem {
+        Missing: Tr("The file no longer exists.")
+        Forbidden: Tr("QR Codes is not allowed to open this file.")
+        NotAPicture: Tr("The file is not a picture QR Codes can open.")
+    }
+}
+
+fn scanFile(window QrWindow, file String, source String) void {
+    showPage(window, "busy")
+    const label = path.FileName(file)
+    window.busyPage.SetTitle(Tr("Looking for Codes…"))
+    window.busyPage.SetDescription(label)
+    window.busyCancel.SetVisible(false)
+    const wanted = text.Copy(file)
+    const from = text.Copy(source)
+    discard sinty.RunWithResult<Result<col.Vec<Decoded>, ScanProblem>>(fn() Result<col.Vec<Decoded>, ScanProblem> capture($wanted) {
+        DecodeFile(wanted)
+    }, fn(result Result<col.Vec<Decoded>, ScanProblem>) void capture(window, $from, $label) {
+        if !alive(window) return
+        match result {
+            Ok(found): showDecoded(window, found, from, label)
+            Err(problem): {
+                window.nocodePage.SetTitle(Tr("Can't Read the Picture"))
+                window.nocodePage.SetDescription(readError(problem))
+                setLastSource(window, from)
+                showPage(window, "nocode")
+            }
+        }
+    })
+}
+
+fn scanBatch(window QrWindow, $files texts.List) void {
+    var batch u32 = 0
+    editState(window.app.Window, fn(&state windowState) void capture(&batch) {
+        state.batch += 1
+        batch = state.batch
+    })
+    window.busyCancel.SetVisible(true)
+    showPage(window, "busy")
+    scanNext(window, $files, col.NewVec<ScanGroup>(), batch)
+}
+
+fn stopBatch(window QrWindow) void {
+    editState(window.app.Window, fn(&state windowState) void { state.stopped = state.batch })
+}
+
+fn batchStopped(window QrWindow, batch u32) bool {
+    var stopped = false
+    editState(window.app.Window, fn(&state windowState) void capture(batch, &stopped) { stopped = state.stopped == batch })
+    stopped
+}
+
+fn scanNext(window QrWindow, $files texts.List, $done col.Vec<ScanGroup>, batch u32) void {
+    const index = done.Len()
+    if index >= files.Len() || batchStopped(window, batch) {
+        endBatch(window, files.Len(), $done, batch)
+        return
+    }
+    const file = files.At(index)
+    const label = path.FileName(file)
+    window.busyPage.SetTitle(i18n.Fill2(Tr("Scanning Picture %d of %d"), format.I32(index + 1), format.I32(files.Len())))
+    window.busyPage.SetDescription(label)
+    discard sinty.RunWithResult<Result<col.Vec<Decoded>, ScanProblem>>(fn() Result<col.Vec<Decoded>, ScanProblem> capture($file) {
+        DecodeFile(file)
+    }, fn(result Result<col.Vec<Decoded>, ScanProblem>) void capture(window, $files, $label, var done, batch) {
+        if !alive(window) return
+        var group = NewScanGroup(label)
+        match result {
+            Ok(found): { group.Codes = col.CloneVec<Decoded>(found) }
+            Err(problem): { group.Error = readError(problem) }
+        }
+        done.Push($group)
+        scanNext(window, $files, $done, batch)
+    })
+}
+
+fn endBatch(window QrWindow, total i32, $done col.Vec<ScanGroup>, batch u32) void {
+    window.busyCancel.SetVisible(false)
+    const stopped = batchStopped(window, batch)
+    if pageName(window) != "busy" return
+    setLastSource(window, "batch")
+    rememberGroups(window, done)
+    if done.Len() == 0 {
+        showPage(window, "scan")
+        return
+    }
+    const note = if stopped { i18n.Fill2(Tr("Stopped after %d of %d pictures"), format.I32(done.Len()), format.I32(total)) } else { "" }
+    showCodes(window, done, note)
+}
+
+fn rememberGroups(window QrWindow, groups col.Vec<ScanGroup>) void {
+    const source = lastSource(window)
+    const origin = if source == "batch" { "image" } else { source }
+    WithHistory<void>(fn(&history History) void capture(groups, origin) {
+        history.BeginBatch()
+        var at = groups.Len() - 1
+        while at >= 0 {
+            const group = col.At<ScanGroup>(groups, at)
+            var code = group.Codes.Len() - 1
+            while code >= 0 {
+                const found = col.At<Decoded>(group.Codes, code)
+                discard history.Add(.Scanned, found.Text, origin, -1, found.Format.Id())
+                code -= 1
+            }
+            at -= 1
+        }
+        history.EndBatch()
+    })
+}
+
+fn scanTexture(window QrWindow, texture sit.Texture, source String) void {
+    showPage(window, "busy")
+    window.busyPage.SetDescription("")
+    window.busyCancel.SetVisible(false)
+    showDecoded(window, DecodeTexture(texture), source, if source == "clipboard" { Tr("Clipboard") } else { Tr("Picture") })
+}
+
+fn showDecoded(window QrWindow, found col.Vec<Decoded>, source String, label String) void {
+    setLastSource(window, source)
+    if found.Len() == 0 {
+        window.nocodePage.SetTitle(Tr("No Code Found"))
+        window.nocodePage.SetDescription(if source == "camera" { "" } else {
+            Tr("No readable code. Use a sharper picture or crop around the code.")
+        })
+        showPage(window, "nocode")
+        return
+    }
+    var group = NewScanGroup(label)
+    group.Codes = col.CloneVec<Decoded>(found)
+    var groups = col.NewVec<ScanGroup>()
+    groups.Push($group)
+    rememberGroups(window, groups)
+    if found.Len() > 1 {
+        showCodes(window, groups, "")
+        return
+    }
+    setGroups(window, groups, "")
+    const only = col.At<Decoded>(found, 0)
+    showContent(window, ParseCode(only.Text, only.Format))
+}
+
+fn codesSummary(groups col.Vec<ScanGroup>, note String) String {
+    var empty = 0
+    groups.Each(fn(index i32, group ScanGroup) void capture(&empty) {
+        discard index
+        if group.Codes.Len() == 0 { empty += 1 }
+    })
+    const summary = if empty > 0 {
+        i18n.Fill1(TrN("%d picture has no code", "%d pictures have no code", empty), format.I32(empty))
+    } else { Tr("Every picture has at least one code") }
+    if note == "" return summary
+    note + ". " + summary
+}
+
+fn showCodes(window QrWindow, groups col.Vec<ScanGroup>, note String) void {
+    setGroups(window, groups, note)
+    emptyBox(window.codesGroups)
+    const total = CsvCount(groups)
+    const count = format.I32(total)
+    if groups.Len() == 1 {
+        window.codesTitle.SetLabel(i18n.Fill1(TrN("%d Code Found", "%d Codes Found", total), count))
+        window.codesSubtitle.SetLabel(i18n.Fill1(Tr("In %s"), col.At<ScanGroup>(groups, 0).Source))
+    } else {
+        window.codesTitle.SetLabel(i18n.Fill2(TrN("%d Code in %d Pictures", "%d Codes in %d Pictures", total), count, format.I32(groups.Len())))
+        window.codesSubtitle.SetLabel(codesSummary(groups, note))
+    }
+    const several = groups.Len() > 1
+    groups.Each(fn(index i32, group ScanGroup) void capture(window, several) {
+        discard index
+        window.codesGroups.Append(codesGroup(window, group, several).Root)
+    })
+    showPage(window, "codes")
+}
+
+fn codesGroup(window QrWindow, group ScanGroup, named bool) sinty.PreferencesGroup {
+    const shown = sinty.NewPreferencesGroup(if named { group.Source } else { "" })
+    if group.Codes.Len() == 0 {
+        const row = sinty.NewActionRow(if group.Error != "" { Tr("Can't read this picture") } else { Tr("No code found") }, group.Error)
+        row.SetIconName("image-missing-symbolic")
+        row.Row.SetActivatable(false)
+        row.Row.AddCssClass("dim-label")
+        shown.AddRow(row.Row)
+    }
+    group.Codes.Each(fn(index i32, code Decoded) void capture(window, shown) {
+        discard index
+        const content = ParseCode(code.Text, code.Format)
+        const value = text.Copy(code.Text)
+        const title = titleOf(content)
+        const icon = content.Kind.IconName()
+        const summary = content.Summary()
+        const row = navRow(icon, title, summary, fn() void capture(window, $content) {
+            showContent(window, content)
+            window.resultBack.SetVisible(true)
+        })
+        const copy = flatButton("edit-copy-symbolic", Tr("Copy"))
+        discard copy.OnClicked(fn() void capture(window, $value) { copyText(window, value, Tr("Copied")) })
+        row.AddSuffix(copy)
+        shown.AddRow(row.Row)
+    })
+    shown
+}
+
+fn titleOf(content Content) String {
+    if content.Title != "" return text.Copy(content.Title)
+    content.Kind.Label()
+}
+
+fn showContent(window QrWindow, content Content) void {
+    const kept = content.Copy()
+    editState(window.app.Window, fn(&state windowState) void capture($kept) { state.current = .Some($kept) })
+    window.resultBack.SetVisible(false)
+    window.resultKind.SetLabel(content.Summary())
+    window.resultIcon.SetFromIconName(content.Kind.IconName())
+    window.resultTitle.SetLabel(titleOf(content))
+    window.resultRaw.SetLabel(content.Raw)
+    window.resultCode.Area.SetVisible(drawContent(window.resultCode, content))
+    emptyBox(window.resultActions)
+    fillActions(window, content)
+    window.resultDetails.Clear()
+    content.Fields.Each(fn(index i32, field Field) void capture(window) {
+        discard index
+        window.resultDetails.AddRow(fieldRow(window, field).Row)
+    })
+    window.resultDetails.Root.SetVisible(content.Fields.Len() > 0)
+    showPage(window, "result")
+}
+
+fn drawContent(shown CodeView, content Content) bool {
+    if content.Format.IsLinear() {
+        const bar = EncodeBarcode(content.Format, content.Raw) else { return false }
+        shown.SetBarcode(bar)
+        return true
+    }
+    const code = qr.EncodeText(content.Raw, .Medium, -1) else { return false }
+    shown.SetCode(code)
+    true
+}
+
+fn pill(window QrWindow, label String, suggested bool, $pressed fn() void) sit.Button {
+    const button = sit.NewButtonWithLabel(label)
+    button.AddCssClass("pill")
+    if suggested { button.AddCssClass("suggested-action") }
+    discard button.OnClicked($pressed)
+    window.resultActions.Append(button)
+    button
+}
+
+fn linkPill(window QrWindow, label String, suggested bool, uri String, fallback String) void {
+    const target = text.Copy(uri)
+    const second = text.Copy(fallback)
+    discard pill(window, label, suggested, fn() void capture(window, $target, $second) { launchUri(window, target, second) })
+}
+
+fn fillActions(window QrWindow, content Content) void {
+    var plain = false
+    match content.Kind {
+        Url: linkPill(window, Tr("Open"), true, content.Url, "")
+        Wifi: wifiPill(window, content)
+        Contact: {
+            const card = content.Copy()
+            discard pill(window, Tr("Add to Contacts"), true, fn() void capture(window, $card) { openContact(window, card) })
+        }
+        Geo: linkPill(window, Tr("Show on Map"), true, content.Raw, content.Url)
+        Email: linkPill(window, Tr("Write Email"), true, content.Url, "")
+        Phone: linkPill(window, Tr("Call"), true, content.Url, "")
+        Sms: linkPill(window, Tr("Send Message"), true, content.Url, "")
+        Otp: {
+            if sinty.AppById(authenticatorId()).IsSome() {
+                const secret = text.Copy(content.Raw)
+                discard pill(window, Tr("Add to Authenticator"), true, fn() void capture(window, $secret) { addToAuthenticator(window, secret) })
+            }
+        }
+        Product: {
+            const found = content.Field("code")
+            const code = if found != "" { found } else { texts.TrimSpace(content.Raw) }
+            linkPill(window, Tr("Search the Web"), true, ProductSearch(code, gio.NewSettings(appId()).GetString("search-engine")), "")
+            if content.Field("isbn") != "" { linkPill(window, Tr("Find the Book"), false, BookLookup(code), "") }
+        }
+        Text: { plain = true }
+        _: {}
+    }
+    discard pill(window, Tr("Copy"), plain, fn() void capture(window) { copyCurrent(window) })
+}
+
+fn wifiPill(window QrWindow, content Content) void {
+    const info = match content.Wifi {
+        Some(found): found.Copy()
+        None: { return }
+    }
+    const button = pill(window, Tr("Connect"), true, fn() void {})
+    discard button.OnClicked(fn() void capture(window, button, $info) { joinWifi(window, info, button) })
+}
+
+fn fieldRow(window QrWindow, field Field) sinty.ActionRow {
+    const row = sinty.NewActionRow(field.Label, if field.Secret { mask(field.Value) } else { field.Value })
+    row.Row.SetActivatable(false)
+    if field.Secret {
+        const reveal = flatButton("view-reveal-symbolic", Tr("Show"))
+        const secret = text.Copy(field.Value)
+        discard reveal.OnClicked(fn() void capture(row, reveal, $secret) { toggleSecret(row, reveal, secret) })
+        row.AddSuffix(reveal)
+    }
+    const copy = flatButton("edit-copy-symbolic", i18n.Fill1(Tr("Copy %s"), field.Label))
+    const value = text.Copy(field.Value)
+    const message = i18n.Fill1(Tr("%s copied"), field.Label)
+    discard copy.OnClicked(fn() void capture(window, $value, $message) { copyText(window, value, message) })
+    row.AddSuffix(copy)
+    row
+}
+
+fn toggleSecret(row sinty.ActionRow, reveal sit.Button, secret String) void {
+    const show = reveal.GetIconName() == "view-reveal-symbolic"
+    row.SetSubtitle(if show { text.Copy(secret) } else { mask(secret) })
+    reveal.SetIconName(if show { "view-conceal-symbolic" } else { "view-reveal-symbolic" })
+    reveal.SetTooltipText(if show { Tr("Hide") } else { Tr("Show") })
+}
+
+fn launchUri(window QrWindow, uri String, fallback String) void {
+    if uri == "" return
+    const target = text.Copy(uri)
+    const second = text.Copy(fallback)
+    sit.NewUriLauncher(uri).LaunchAsync(.Some(window.app.Window), .None,
+        fn(launcher sit.UriLauncher, $result sit.UriLaunchResult) void capture(window, $target, $second) {
+            const launched = launcher.LaunchFinish($result) else problem {
+                match problem {
+                    Cancelled(_): {}
+                    Dismissed(_): {}
+                    _: linkFailed(window, target, second)
+                }
+                return
+            }
+            discard launched
+        })
+}
+
+fn linkFailed(window QrWindow, uri String, fallback String) void {
+    if !alive(window) return
+    if fallback != "" && fallback != uri {
+        launchUri(window, fallback, "")
+        return
+    }
+    showToast(window, Tr("No app can open this link"))
+}
+
+fn joinWifi(window QrWindow, info WifiInfo, button sit.Button) void {
+    button.SetSensitive(false)
+    const name = text.Copy(info.Ssid)
+    ConnectWifi(info, fn(problem String) void capture(window, button, $name) {
+        if button.IsAlive() { button.SetSensitive(true) }
+        if !alive(window) return
+        if problem != "" {
+            showError(window, Tr("Can't Join the Network"), problem)
+            return
+        }
+        showToast(window, i18n.Fill1(Tr("Connecting to %s"), name))
+    })
+}
+
+fn contactOf(content Content) ContactInfo {
+    ContactInfo {
+        Name = content.Field("name")
+        Org = content.Field("org")
+        Phone = content.Field("phone")
+        Email = content.Field("email")
+        Url = content.Field("url")
+        Address = content.Field("address")
+        Note = content.Field("note")
+    }
+}
+
+fn nowStamp() String {
+    const now = gio.NewDateTimeNowLocal() else { return "" }
+    now.Format("%Y%m%d-%H%M%S") else { "" }
+}
+
+fn openContact(window QrWindow, content Content) void {
+    const card = if IsVcard(content.Raw) { text.Copy(content.Raw) } else { PayloadContact(contactOf(content)) }
+    const folder = gio.BuildFilename3(gio.XdgUserCacheDir(), "singularity", "qrcodes")
+    discard sinty.MakePrivateFolder(folder)
+    const file = gio.BuildFilename(folder, "contact-" + nowStamp() + ".vcf")
+    gio.FileSetContents(file, bytes.FromText(card)) else problem {
+        showError(window, Tr("Can't Save the Contact"), problem.Message)
+        return
+    }
+    sit.NewUriLauncher(gio.LocalFileUri(file)).LaunchAsync(.Some(window.app.Window), .None,
+        fn(launcher sit.UriLauncher, $result sit.UriLaunchResult) void capture(window) {
+            const launched = launcher.LaunchFinish($result) else problem {
+                match problem {
+                    Cancelled(_): {}
+                    Dismissed(_): {}
+                    _: showToast(window, Tr("No app can open contact cards"))
+                }
+                return
+            }
+            discard launched
+        })
+}
+
+fn addToAuthenticator(window QrWindow, secret String) void {
+    window.app.Window.GetClipboard().SetText(secret)
+    const app = sinty.AppById(authenticatorId()) else { return }
+    app.LaunchUris(col.NewVec<String>(), window.app.Window.GetDisplay().GetAppLaunchContext()) else problem {
+        showError(window, Tr("Could Not Open Authenticator"), problem.Message)
+        return
+    }
+    showToast(window, Tr("Setup link copied. In Authenticator, choose Add Account and paste it."))
+}
+
+fn scanAgain(window QrWindow) void {
+    const source = lastSource(window)
+    if source == "camera" {
+        startCamera(window)
+        return
+    }
+    if source == "screenshot" {
+        ScanScreenshot(window)
+        return
+    }
+    if source == "image" {
+        openImage(window)
+        return
+    }
+    if source == "batch" {
+        openBatch(window)
+        return
+    }
+    showPage(window, "scan")
+}
+
+fn rememberCreated(window QrWindow) void {
+    if pageName(window) == "share" {
+        const info = sharedNetwork(window) else { return }
+        const value = PayloadWifi(info)
+        WithHistory<void>(fn(&history History) void capture(value) { discard history.Add(.Generated, value, "create", -1, "qr") })
+        return
+    }
+    match createdBar(window) {
+        Some(bar): {
+            WithHistory<void>(fn(&history History) void capture(bar) { discard history.Add(.Generated, bar.Text, "create", -1, bar.Format.Id()) })
+            return
+        }
+        None: {}
+    }
+    const value = createdText(window)
+    if texts.TrimSpace(value) == "" return
+    WithHistory<void>(fn(&history History) void capture(value) { discard history.Add(.Generated, value, "create", -1, "qr") })
+}
+
+fn withoutSlash(value String) String { texts.TrimSpace(texts.Replace(value, "/", " ")) }
+
+fn suggestedName(window QrWindow, suffix String) String {
+    const network = if pageName(window) == "share" { sharedNetwork(window) } else { Option<WifiInfo>.None }
+    match network {
+        Some(info): {
+            const name = withoutSlash(info.Ssid)
+            if name != "" && codeCount(name) <= 40 return i18n.Fill1(Tr("Wi-Fi %s"), name) + suffix
+            return Tr("QR Code") + suffix
+        }
+        None: {}
+    }
+    match createdBar(window) {
+        Some(bar): {
+            const name = i18n.Fill1(Tr("Barcode %s"), withoutSlash(bar.Text))
+            return if codeCount(name) > 48 { Tr("Barcode") } else { name } + suffix
+        }
+        None: {}
+    }
+    const value = createdText(window)
+    if value != "" {
+        const title = texts.TrimSpace(texts.Replace(texts.Replace(ParseContent(value).Title, "/", " "), "…", ""))
+        if title != "" && codeCount(title) <= 40 return i18n.Fill1(Tr("QR Code %s"), title) + suffix
+    }
+    Tr("QR Code") + suffix
+}
+
+fn writeDocument(file String, content String) Result<void, String> {
+    gio.FileSetContents(file, bytes.FromText(content)) else problem { return .Err(problem.Message) }
+    .Ok
+}
+
+fn savePicture(window QrWindow) void {
+    match madeBar(window) {
+        Some(bar): {
+            saveDialog(window, Tr("Save as PNG"), suggestedName(window, ".png"), ".png", Tr("PNG Image"), gio.GetUserSpecialDir(.Pictures), true,
+                fn(file String) Result<void, String> capture($bar) { SaveBarcodePng(bar, largest(4, BarcodeModuleForWidth(bar, 1024)), file) })
+            return
+        }
+        None: {}
+    }
+    const code = madeCode(window) else { return }
+    saveDialog(window, Tr("Save as PNG"), suggestedName(window, ".png"), ".png", Tr("PNG Image"), gio.GetUserSpecialDir(.Pictures), true,
+        fn(file String) Result<void, String> capture($code) { SavePng(code, largest(8, ModuleForSize(code, 1024)), file) })
+}
+
+fn saveDrawing(window QrWindow) void {
+    match madeBar(window) {
+        Some(bar): {
+            saveDialog(window, Tr("Save as SVG"), suggestedName(window, ".svg"), ".svg", Tr("SVG Image"), gio.GetUserSpecialDir(.Pictures), true,
+                fn(file String) Result<void, String> capture($bar) { writeDocument(file, BarcodeSvg(bar, 3)) })
+            return
+        }
+        None: {}
+    }
+    const code = madeCode(window) else { return }
+    saveDialog(window, Tr("Save as SVG"), suggestedName(window, ".svg"), ".svg", Tr("SVG Image"), gio.GetUserSpecialDir(.Pictures), true,
+        fn(file String) Result<void, String> capture($code) { writeDocument(file, Svg(code, 8)) })
+}
+
+fn saveDialog(
+    window QrWindow,
+    title String,
+    name String,
+    suffix String,
+    kind String,
+    folder Option<String>,
+    remember bool,
+    $write fn(String) Result<void, String>
+) void {
+    const dialog = sit.NewFileDialog()
+    dialog.SetTitle(title)
+    dialog.SetInitialName(name)
+    match folder {
+        Some(place): dialog.SetInitialFolder(place)
+        None: {}
+    }
+    const filter = sit.NewFileFilter()
+    filter.SetName(kind)
+    filter.AddSuffix(After(suffix, 1))
+    dialog.SetFilters([filter])
+    const ending = text.Copy(suffix)
+    dialog.SaveAsync(.Some(window.app.Window), .None,
+        fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture(window, $ending, remember, $write) {
+            const chosen = asked.SaveFinish($result) else { return }
+            if !alive(window) return
+            const file = if text.EndsWith(gio.Utf8Strdown(chosen), ending) { chosen } else { chosen + ending }
+            write(file) else problem {
+                showError(window, Tr("Can't Save the Code"), problem)
+                return
+            }
+            if remember { rememberCreated(window) }
+            showToast(window, i18n.Fill1(Tr("Saved %s"), path.FileName(file)))
+        })
+}
+
+fn exportCsv(window QrWindow) void {
+    const groups = scannedGroups(window)
+    if groups.Len() == 0 return
+    saveDialog(window, Tr("Export as CSV"), Tr("Scanned Codes.csv"), ".csv", Tr("CSV Spreadsheet"), gio.GetUserSpecialDir(.Documents), false,
+        fn(file String) Result<void, String> capture($groups) { writeDocument(file, CsvDocument(groups)) })
+}
+
+fn copyAll(window QrWindow) void {
+    var lines = texts.NewList()
+    const groups = scannedGroups(window)
+    groups.Each(fn(index i32, group ScanGroup) void capture(&lines) {
+        discard index
+        group.Codes.Each(fn(at i32, code Decoded) void capture(&lines) {
+            discard at
+            lines.Append(code.Text)
+        })
+    })
+    if lines.Len() == 0 return
+    copyText(window, texts.Join(lines, "\n"), i18n.Fill1(TrN("%d code copied", "%d codes copied", lines.Len()), format.I32(lines.Len())))
+}
+
+fn madePicture(window QrWindow) Option<own bytes.Bytes> {
+    match madeBar(window) {
+        Some(bar): { return BarcodePngBytes(bar, largest(3, BarcodeModuleForWidth(bar, 768))) }
+        None: {}
+    }
+    const code = madeCode(window) else { return .None }
+    PngBytes(code, largest(8, ModuleForSize(code, 768)))
+}
+
+fn copyCurrent(window QrWindow) void {
+    const name = pageName(window)
+    if name == "codes" {
+        copyAll(window)
+        return
+    }
+    if name == "result" {
+        const content = currentContent(window) else { return }
+        copyText(window, content.Raw, Tr("Copied"))
+        return
+    }
+    if name != "create" && name != "share" return
+    if madeCode(window).IsNone() && madeBar(window).IsNone() return
+    const data = madePicture(window) else {
+        showError(window, Tr("Can't Copy the Code"), Tr("Couldn't create the image."))
+        return
+    }
+    const texture = sit.NewTextureFromBytes(data) else problem {
+        showError(window, Tr("Can't Copy the Code"), problem.Message())
+        return
+    }
+    window.app.Window.GetClipboard().SetTexture(texture)
+    rememberCreated(window)
+    showToast(window, Tr("Image copied"))
+}
+
+fn sameDay(first gio.DateTime, second gio.DateTime) bool {
+    first.GetYear() == second.GetYear() && first.GetDayOfYear() == second.GetDayOfYear()
+}
+
+fn timeLabel(seconds i64, now gio.DateTime) String {
+    const moment = gio.NewDateTimeFromUnixLocal(seconds) else { return "" }
+    const clock = moment.Format("%H:%M") else { "" }
+    if sameDay(moment, now) return i18n.Fill1(Tr("today at %s"), clock)
+    const yesterday = now.AddDays(-1) else { return "" }
+    if sameDay(moment, yesterday) return i18n.Fill1(Tr("yesterday at %s"), clock)
+    const day = moment.Format("%x") else { "" }
+    i18n.Fill1(Tr("on %s"), day)
+}
+
+fn historyEntries() col.Vec<HistoryEntry> {
+    WithHistory<col.Vec<HistoryEntry>>(fn(&history History) col.Vec<HistoryEntry> { col.CloneVec<HistoryEntry>(history.Items) })
+}
+
+fn historyProblem() String { WithHistory<String>(fn(&history History) String { text.Copy(history.LoadError) }) }
+
+fn removeEntry(id String) void { WithHistory<void>(fn(&history History) void capture(id) { history.Remove(id) }) }
+
+fn fillHistory(window QrWindow) void {
+    window.historyGroup.Clear()
+    const now = gio.NewDateTimeNowLocal() else { return }
+    const entries = historyEntries()
+    entries.Each(fn(index i32, entry HistoryEntry) void capture(window, now) {
+        discard index
+        window.historyGroup.AddRow(historyRow(window, entry, now).Row)
+    })
+    window.historyStack.SetVisibleChildName(if entries.Len() > 0 { "list" } else { "empty" })
+    const problem = historyProblem()
+    window.historyError.SetVisible(problem != "")
+    if problem != "" {
+        window.historyError.SetLabel(i18n.Fill1(Tr("The saved history could not be read: %s"), problem))
+        window.historyStack.SetVisibleChildName("list")
+    }
+    syncActions(window)
+}
+
+fn historyRow(window QrWindow, entry HistoryEntry, now gio.DateTime) sinty.ActionRow {
+    const content = ParseCode(entry.Text, FormatFromId(entry.Format))
+    const when = timeLabel(entry.Time, now)
+    const what = i18n.Fill1(if entry.From.Id() == Origin.Generated.Id() { Tr("Created %s") } else { Tr("Scanned %s") }, when)
+    const row = sinty.NewActionRow(titleOf(content), content.Summary() + ", " + what)
+    row.SetIconName(content.Kind.IconName())
+    row.Row.SetActivatable(true)
+    const opened = entry.Clone()
+    row.OnActivated(fn() void capture(window, $opened) { openEntry(window, opened) })
+    const remove = flatButton("user-trash-symbolic", Tr("Remove from History"))
+    const id = text.Copy(entry.Id)
+    discard remove.OnClicked(fn() void capture($id) { removeLater(id) })
+    row.AddSuffix(remove)
+    const right = sit.NewGestureClick()
+    right.SetButton(3)
+    const clicked = entry.Clone()
+    discard right.OnPressed(fn(count i32, x f64, y f64) void capture(window, row, $clicked) {
+        discard count
+        historyMenu(window, row, clicked, x, y)
+    })
+    row.Row.AddController(right)
+    const press = sit.NewGestureLongPress()
+    const pressed = entry.Clone()
+    discard press.OnPressed(fn(x f64, y f64) void capture(window, row, $pressed) { historyMenu(window, row, pressed, x, y) })
+    row.Row.AddController(press)
+    row
+}
+
+fn removeLater(id String) void {
+    const wanted = text.Copy(id)
+    discard sit.AddIdle(sit.PriorityDefault(), fn() bool capture($wanted) {
+        removeEntry(wanted)
+        false
+    })
+}
+
+fn historyMenu(window QrWindow, row sinty.ActionRow, entry HistoryEntry, x f64, y f64) void {
+    const menu = sinty.NewContextMenu(row.Row)
+    const opened = entry.Clone()
+    menu.AddItem(Tr("Open"), "go-next-symbolic", fn() void capture(window, $opened) { openEntry(window, opened) })
+    const copied = text.Copy(entry.Text)
+    menu.AddItem(Tr("Copy Text"), "edit-copy-symbolic", fn() void capture(window, $copied) { copyText(window, copied, Tr("Copied")) })
+    const edited = entry.Clone()
+    menu.AddItem(Tr("Edit as New Code"), "document-edit-symbolic", fn() void capture(window, $edited) {
+        editAsNew(window, edited.Text, FormatFromId(edited.Format))
+    })
+    menu.AddSeparator()
+    const id = text.Copy(entry.Id)
+    menu.AddStyledItem(Tr("Remove from History"), "user-trash-symbolic", "destructive", fn() void capture($id) { removeLater(id) })
+    menu.PointAt(sinty.TruncateToInt(x), sinty.TruncateToInt(y))
+    const popover = menu.Popover
+    discard popover.OnClosed(fn() void capture(popover) {
+        discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(popover) {
+            if popover.IsAlive() { popover.Unparent() }
+            false
+        })
+    })
+    menu.Popup()
+}
+
+fn openEntry(window QrWindow, entry HistoryEntry) void {
+    setLastSource(window, "")
+    setFromHistory(window, true)
+    showContent(window, ParseCode(entry.Text, FormatFromId(entry.Format)))
+}
+
+fn editAsNew(window QrWindow, value String, kind CodeFormat) void {
+    FillForm(window.form, value, kind)
+    showPage(window, "create")
+}
+
+/// Opens the form with a text to turn into a code.
+fn CreateFromText(window QrWindow, value String) void { editAsNew(window, value, .QR) }
+
+fn openForm(window QrWindow, kind String) void {
+    window.form.kinds.SetVisibleChildName(kind)
+    showPage(window, "create")
+    const wanted = text.Copy(kind)
+    discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(window, $wanted) {
+        if !alive(window) return false
+        if wanted == "wifi" { discard window.form.ssid.GrabFocus() }
+        if wanted == "contact" { discard window.form.name.GrabFocus() }
+        if wanted == "barcode" { discard window.form.code.GrabFocus() }
+        false
+    })
+}
+
+fn chooseContact(window QrWindow) void {
+    if pageName(window) != "create" || window.form.kinds.GetVisibleChildName() != "contact" { openForm(window, "contact") }
+    PickContact(window.app.Window, ReadAllContacts(LocalContactsDir(), SyncedContactsDir()), fn(card ContactCard) void capture(window) {
+        if !alive(window) return
+        var info = card.ToInfo()
+        info.Note = texts.Replace(texts.Replace(info.Note, "\r", ""), "\n", " ")
+        SetFormContact(window.form, info)
+        updateCreated(window)
+        showToast(window, i18n.Fill1(Tr("Filled in from %s"), card.DisplayName()))
+    })
+}
+
+fn shareWifi(window QrWindow) void {
+    showPage(window, "busy")
+    window.busyPage.SetTitle(Tr("Reading the Wi-Fi Network…"))
+    window.busyPage.SetDescription(Tr("Showing the password may require authorization."))
+    window.busyCancel.SetVisible(false)
+    ReadWifi("", fn(result Result<SharedWifi, String>) void capture(window) {
+        if !alive(window) return
+        match result {
+            Ok(found): wifiRead(window, found)
+            Err(problem): {
+                showPage(window, "create-home")
+                showError(window, Tr("Can't Share the Wi-Fi Network"), problem)
+            }
+        }
+    })
+}
+
+fn wifiRead(window QrWindow, found SharedWifi) void {
+    if found.SecretProblem == "" || found.Info.Security == "nopass" || found.Info.Password != "" {
+        showShared(window, found.Info)
+        return
+    }
+    showPage(window, "create-home")
+    const dialog = sinty.NewConfirmDialog(window.app.Window, Tr("Password Not Available"), "dialog-password",
+        i18n.Fill1(Tr("%s You can type the password yourself to make the code."), found.SecretProblem), Tr("Type the Password"), .Suggested)
+    const info = found.Info.Copy()
+    dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture(window, $info) {
+        match response {
+            Primary: {
+                SetFormWifi(window.form, info)
+                openForm(window, "wifi")
+                discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(window) {
+                    if alive(window) { discard window.form.password.GrabFocus() }
+                    false
+                })
+            }
+            _: {}
+        }
+    })
+    dialog.Present()
+}
+
+fn showShared(window QrWindow, info WifiInfo) void {
+    const code = qr.EncodeText(PayloadWifi(info), .Medium, -1) else problem {
+        showPage(window, "create-home")
+        showError(window, Tr("Can't Share the Wi-Fi Network"), qr.DescribeError(problem))
+        return
+    }
+    window.shareCode.SetCode(code)
+    const kept = info.Copy()
+    editState(window.app.Window, fn(&state windowState) void capture($code, $kept) {
+        state.shared = .Some($code)
+        state.sharedInfo = .Some($kept)
+    })
+    window.shareName.SetLabel(info.Ssid)
+    const open = info.Security == "nopass"
+    window.shareDetail.SetLabel(if open { Tr("Open network. Scan the code with a phone camera to join.") } else {
+        i18n.Fill1(Tr("%s. Scan the code with a phone camera to join without typing the password."), info.SecurityLabel())
+    })
+    if window.sharePassword.Row.GetVisible() == open {
+        window.sharePassword.Row.SetVisible(!open)
+        window.shareReveal.SetIconName("view-reveal-symbolic")
+    }
+    window.sharePassword.SetSubtitle(mask(info.Password))
+    showPage(window, "share")
+}
+
+fn confirmClear(window QrWindow) void {
+    const count = historyCount()
+    if count == 0 return
+    const dialog = sinty.NewConfirmDialog(window.app.Window, Tr("Clear History?"), "user-trash-symbolic",
+        i18n.Fill1(TrN("The saved code is removed. This cannot be undone.", "Permanently deletes %d saved codes.", count), format.I32(count)),
+        Tr("Clear"), .Destructive)
+    dialog.OnResponse(fn(response sinty.ConfirmResponse) void {
+        match response {
+            Primary: WithHistory<void>(fn(&history History) void { history.Clear() })
+            _: {}
+        }
+    })
+    dialog.Present()
+}
+
+/// Says why the window cannot move to another device now, or nothing.
+fn PrepareWindowMove(window QrWindow) Option<String> {
+    if pageName(window) != "busy" return .None
+    .Some(Tr("Wait for QR Codes to finish reading before moving it"))
+}
+
+fn savedGroups(groups col.Vec<ScanGroup>) sinty.Variant {
+    var list = sinty.NewVariantBuilder("a(ssa(ss))")
+    groups.Each(fn(index i32, group ScanGroup) void capture(&list) {
+        discard index
+        var codes = sinty.NewVariantBuilder("a(ss)")
+        group.Codes.Each(fn(at i32, code Decoded) void capture(&codes) {
+            discard at
+            codes.Add(sinty.VariantTuple2(sinty.VariantText(code.Format.Id()), sinty.VariantText(code.Text)))
+        })
+        list.Add(sinty.VariantTuple3(sinty.VariantText(group.Source), sinty.VariantText(group.Error), codes.End()))
+    })
+    list.End()
+}
+
+/// What the window needs to be rebuilt on another device.
+fn SaveWindowMigration(window QrWindow) sinty.Variant {
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.AddEntry("page", sinty.VariantText(pageName(window)))
+    data.AddEntry("source", sinty.VariantText(lastSource(window)))
+    data.AddEntry("groups", savedGroups(scannedGroups(window)))
+    data.AddEntry("note", sinty.VariantText(textState(window, fn(state windowState) String { text.Copy(state.note) })))
+    match currentContent(window) {
+        Some(content): {
+            var current = sinty.NewVariantBuilder("r")
+            current.Add(sinty.VariantText(content.Format.Id()))
+            current.Add(sinty.VariantText(content.Raw))
+            current.Add(sinty.VariantBool(currentFromHistory(window)))
+            current.Add(sinty.VariantBool(window.resultBack.GetVisible()))
+            data.AddEntry("current", current.End())
+        }
+        None: {}
+    }
+    match sharedNetwork(window) {
+        Some(info): {
+            var shared = sinty.NewVariantBuilder("r")
+            shared.Add(sinty.VariantText(info.Ssid))
+            shared.Add(sinty.VariantText(info.Security))
+            shared.Add(sinty.VariantText(info.Password))
+            shared.Add(sinty.VariantBool(info.Hidden))
+            data.AddEntry("shared", shared.End())
+        }
+        None: {}
+    }
+    data.AddEntry("create", SaveForm(window.form, formLevel(window)))
+    data.End()
+}
+
+fn restoredGroups(data sinty.Variant) col.Vec<ScanGroup> {
+    var groups = col.NewVec<ScanGroup>()
+    const saved = data.Lookup("groups") else { return groups }
+    if !saved.Is("a(ssa(ss))") return groups
+    var index = 0
+    while index < saved.Len() {
+        const item = saved.At(index)
+        index += 1
+        var group = NewScanGroup(item.At(0).Text())
+        group.Error = item.At(1).Text()
+        const codes = item.At(2)
+        var at = 0
+        while at < codes.Len() {
+            const code = codes.At(at)
+            group.Codes.Push(NewDecoded(FormatFromId(code.At(0).Text()), code.At(1).Text()))
+            at += 1
+        }
+        groups.Push($group)
+    }
+    groups
+}
+
+/// Puts back what SaveWindowMigration kept.
+fn RestoreWindowMigration(window QrWindow, data sinty.Variant) void {
+    const name = data.LookupText("page", "welcome")
+    setLastSource(window, data.LookupText("source", ""))
+    const groups = restoredGroups(data)
+    const note = data.LookupText("note", "")
+    match data.Lookup("create") {
+        Some(saved): {
+            RestoreForm(window, saved)
+            updateCreated(window)
+        }
+        None: {}
+    }
+    if name == "codes" {
+        showCodes(window, groups, note)
+        return
+    }
+    if name == "nocode" {
+        showDecoded(window, col.NewVec<Decoded>(), lastSource(window), "")
+        return
+    }
+    if name == "camera" {
+        startCamera(window)
+        return
+    }
+    if name == "busy" {
+        showPage(window, "scan")
+        return
+    }
+    if name == "result" {
+        restoreResult(window, data, groups, note)
+        return
+    }
+    if name == "share" {
+        const saved = data.Lookup("shared") else { return }
+        if !saved.Is("(sssb)") return
+        showShared(window, WifiInfo {
+            Ssid = saved.At(0).Text()
+            Security = saved.At(1).Text()
+            Password = saved.At(2).Text()
+            Hidden = saved.At(3).Bool()
+        })
+        return
+    }
+    if window.stack.GetChildByName(name).IsSome() { showPage(window, name) }
+}
+
+fn restoreResult(window QrWindow, data sinty.Variant, groups col.Vec<ScanGroup>, note String) void {
+    const saved = data.Lookup("current") else { return }
+    if !saved.Is("(ssbb)") return
+    const back = saved.At(3).Bool()
+    if back { showCodes(window, groups, note) } else { setGroups(window, groups, "") }
+    setFromHistory(window, saved.At(2).Bool())
+    showContent(window, ParseCode(saved.At(1).Text(), FormatFromId(saved.At(0).Text())))
+    window.resultBack.SetVisible(back)
+}

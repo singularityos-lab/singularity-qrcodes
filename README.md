@@ -9,9 +9,9 @@ QR Codes for the [Singularity Desktop Environment](https://github.com/singularit
 ## Requirements
 
 - [Meson](https://mesonbuild.com/) ≥ 1.0
-- [Vala](https://vala.dev/) compiler
-- GTK4, libgee-0.8, json-glib-1.0, cairo, gdk-pixbuf-2.0, gstreamer-1.0, gstreamer-app-1.0, gstreamer-video-1.0, libpeas-2
-- [libsingularity](https://github.com/singularityos-lab/libsingularity)
+- [Foundation](https://github.com/mirkobrombin/foundation) compiler
+- [SIT](https://github.com/singularityos-lab/sit)
+- [libsinty](https://github.com/singularityos-lab/libsinty)
 
 ## Build & Install
 
@@ -23,7 +23,7 @@ meson install -C build
 
 ## Third-party code
 
-- `third_party/zbar/zbar.h`: the public header of the [ZBar](https://github.com/mchehab/zbar) bar code reader, GNU LGPL 2.1 or later, used to call the system library.
+- `legacy/third_party/zbar/zbar.h`: the public header of the [ZBar](https://github.com/mchehab/zbar) bar code reader, GNU LGPL 2.1 or later, used to call the system library.
 
 ## License
 

@@ -1,0 +1,83 @@
+package main
+
+import sinty.qr
+import std.text
+
+fn wifi(ssid String, security String, password String, hidden bool) WifiInfo {
+    WifiInfo { Ssid = text.Copy(ssid) Security = text.Copy(security) Password = text.Copy(password) Hidden = hidden }
+}
+
+test "payload wifi escape" {
+    expect(qr.WifiEscape("plain") == "plain")
+    expect(qr.WifiEscape("a;b,c:d\\e\"f") == "a\\;b\\,c\\:d\\\\e\\\"f")
+    expect(qr.WifiEscape("Caffè ☕") == "Caffè ☕")
+}
+
+test "payload wifi" {
+    expect(PayloadWifi(wifi("Home", "WPA", "secret", false)) == "WIFI:T:WPA;S:Home;P:secret;;")
+    expect(PayloadWifi(wifi("Guest", "nopass", "ignored", false)) == "WIFI:T:nopass;S:Guest;;")
+    expect(PayloadWifi(wifi("Hidden;One", "WEP", "k:e,y", true)) == "WIFI:T:WEP;S:Hidden\\;One;P:k\\:e\\,y;H:true;;")
+    expect(PayloadWifi(wifi("New", "wpa3", "x", false)) == "WIFI:T:SAE;S:New;P:x;;")
+}
+
+test "payload wifi roundtrip" {
+    const names = ["a", "back\\slash", "semi;colon", "com,ma", "co:lon", "\"quoted\"", "trail\\", "\\;\\,\\:", "Caffè ☕;"]
+    for name in names {
+        for kind in ["WPA", "SAE", "WEP", "nopass"] {
+            for hidden in [false, true] {
+                const password = name + "!pw"
+                const content = ParseContent(PayloadWifi(wifi(name, kind, password, hidden)))
+                expect(content.Kind.Id() == ContentKind.Wifi.Id())
+                const read = wifiOf(content)
+                expect(read.Ssid == name)
+                expect(read.Security == kind)
+                expect(read.Hidden == hidden)
+                expect(read.Password == if kind == "nopass" { "" } else { password })
+            }
+        }
+    }
+}
+
+test "payload contact" {
+    var info = NewContactInfo()
+    info.Name = "Ada King Lovelace"
+    info.Org = "Analytical, Engines"
+    info.Phone = "+44 20 1234"
+    info.Email = "ada@example.org"
+    info.Url = "https://ada.example"
+    info.Address = "12 St James; London"
+    info.Note = "Line one\nLine two"
+    const card = PayloadContact(info)
+    expect(text.StartsWith(card, "BEGIN:VCARD\nVERSION:3.0\n"))
+    expect(text.EndsWith(card, "END:VCARD"))
+    expect(text.Contains(card, "\nN:Lovelace;Ada King;;;\n"))
+    expect(text.Contains(card, "\nFN:Ada King Lovelace\n"))
+    expect(text.Contains(card, "\nORG:Analytical\\, Engines\n"))
+    expect(text.Contains(card, "\nNOTE:Line one\\nLine two\n"))
+    const c = ParseContent(card)
+    expect(c.Kind.Id() == ContentKind.Contact.Id())
+    expect(c.Field("name") == "Ada King Lovelace")
+    expect(c.Field("org") == "Analytical, Engines")
+    expect(c.Field("phone") == "+44 20 1234")
+    expect(c.Field("email") == "ada@example.org")
+    expect(c.Field("url") == "https://ada.example")
+    expect(c.Field("address") == "12 St James; London")
+    expect(c.Field("note") == "Line one\nLine two")
+}
+
+test "payload contact empty" {
+    var info = NewContactInfo()
+    expect(info.IsEmpty())
+    info.Email = "x@y.z"
+    expect(!info.IsEmpty())
+    const c = ParseContent(PayloadContact(info))
+    expect(c.Kind.Id() == ContentKind.Contact.Id())
+    expect(c.Title == "x@y.z")
+}
+
+test "payload mailto sms" {
+    expect(PayloadMailto("a@b.c", "", "") == "mailto:a@b.c")
+    expect(PayloadMailto("a@b.c", "Hi & bye", "x=y") == "mailto:a@b.c?subject=Hi%20%26%20bye&body=x%3Dy")
+    expect(PayloadSms("+123", "") == "sms:+123")
+    expect(PayloadSms("+123", "a b") == "sms:+123?body=a%20b")
+}

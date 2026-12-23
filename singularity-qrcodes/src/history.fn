@@ -1,0 +1,303 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.json as sjson
+import sit
+import sit.gio
+import std.bytes
+import std.fs
+import std.json
+import std.path
+import std.text
+
+/// Where a code of the history comes from.
+enum Origin {
+    Scanned
+    Generated
+}
+
+methods Origin {
+    fn Id(self) String {
+        match self {
+            Scanned: "scanned"
+            Generated: "generated"
+        }
+    }
+}
+
+fn OriginFromId(id String) Origin {
+    if id == "generated" return .Generated
+    .Scanned
+}
+
+/// One code of the history.
+struct HistoryEntry implements col.Cloner<HistoryEntry> {
+    Id String
+    From Origin
+    Text String
+    Source String
+    Format String
+    Time i64
+
+    fn Clone(self) HistoryEntry {
+        HistoryEntry {
+            Id = text.Copy(self.Id)
+            From = self.From
+            Text = text.Copy(self.Text)
+            Source = text.Copy(self.Source)
+            Format = text.Copy(self.Format)
+            Time = self.Time
+        }
+    }
+}
+
+fn HistoryLimit() i32 { 100 }
+
+/// The codes scanned and made, newest first, kept in a file.
+struct History {
+    Items col.Vec<HistoryEntry>
+    Path String
+    LoadError String
+    depth i32
+    dirty bool
+    changes i32
+
+    fn BeginBatch(&self) void { self.depth += 1 }
+
+    fn EndBatch(&self) void {
+        if self.depth == 0 return
+        self.depth -= 1
+        if self.depth == 0 && self.dirty {
+            self.dirty = false
+            self.store()
+        }
+    }
+
+    fn store(&self) void {
+        discard self.Save()
+        self.changes += 1
+    }
+
+    fn commit(&self) void {
+        if self.depth > 0 {
+            self.dirty = true
+            return
+        }
+        self.store()
+    }
+
+    /// Reads the file again.
+    fn Load(&self) void {
+        self.Items = col.NewVec<HistoryEntry>()
+        self.LoadError = ""
+        if !sinty.FileExists(self.Path) return
+        const contents = sinty.TryReadTextFile(self.Path) else {
+            self.LoadError = Tr("The history file is damaged.")
+            return
+        }
+        const root = json.Parse(contents) else problem {
+            self.LoadError = path.FileName(self.Path) + sjson.ErrorText(contents, problem)
+            return
+        }
+        match root {
+            Array(found): {
+                var entries = found
+                self.read(&entries)
+            }
+            _: { self.LoadError = Tr("The history file is damaged.") }
+        }
+    }
+
+    fn read(&self, &entries json.Array) void {
+        while true {
+            const next = entries.PopFront() else { break }
+            match next {
+                Object(found): {
+                    var member = found
+                    match readEntry(&member) {
+                        Some(entry): { if self.Items.Len() < HistoryLimit() { self.Items.Push($entry) } }
+                        None: {}
+                    }
+                }
+                _: {}
+            }
+        }
+    }
+
+    /// Writes the file, readable by the user only.
+    fn Save(self) bool {
+        var writer = sjson.NewWriter(true)
+        writer.BeginArray()
+        self.Items.Each(fn(at i32, entry HistoryEntry) void capture(&writer) {
+            discard at
+            writer.BeginObject()
+            writer.SetMemberName("id")
+            writer.AddStringValue(entry.Id)
+            writer.SetMemberName("origin")
+            writer.AddStringValue(entry.From.Id())
+            writer.SetMemberName("text")
+            writer.AddStringValue(entry.Text)
+            writer.SetMemberName("source")
+            writer.AddStringValue(entry.Source)
+            writer.SetMemberName("format")
+            writer.AddStringValue(entry.Format)
+            writer.SetMemberName("time")
+            writer.AddIntValue(entry.Time)
+            writer.EndObject()
+        })
+        writer.EndArray()
+        discard sinty.MakePrivateFolder(path.Parent(self.Path))
+        match gio.FileSetContentsFull(self.Path, bytes.FromText(writer.Text()), gio.FileSetContentsFlagsConsistent(), 384) {
+            Ok: true
+            Err(problem): {
+                sit.Warning("", "qrcodes: " + problem.Message)
+                false
+            }
+        }
+    }
+
+    /// Puts a code on top, in place of the same code further down.
+    fn Add(&self, from Origin, value String, source String, time i64, kind String) HistoryEntry {
+        var index = 0
+        while index < self.Items.Len() {
+            const item = col.At<HistoryEntry>(self.Items, index)
+            if item.From.Id() == from.Id() && item.Text == value && item.Format == kind {
+                discard self.Items.RemoveAt(index)
+                break
+            }
+            index += 1
+        }
+        const entry = HistoryEntry {
+            Id = gio.UuidStringRandom()
+            From = from
+            Text = text.Copy(value)
+            Source = text.Copy(source)
+            Format = text.Copy(kind)
+            Time = if time >= 0 { time } else { gio.GetRealTime() / 1000000 }
+        }
+        self.Items.Insert(0, entry.Clone())
+        self.Items.Truncate(HistoryLimit())
+        self.commit()
+        entry
+    }
+
+    fn Remove(&self, id String) void {
+        var index = 0
+        while index < self.Items.Len() {
+            if col.At<HistoryEntry>(self.Items, index).Id == id {
+                discard self.Items.RemoveAt(index)
+                self.store()
+                return
+            }
+            index += 1
+        }
+    }
+
+    fn Clear(&self) void {
+        self.Items.Clear()
+        self.store()
+    }
+}
+
+fn readEntry(&member json.Object) Option<HistoryEntry> {
+    const value = sjson.TakeText(&member, "text", "")
+    if value == "" return .None
+    const id = sjson.TakeText(&member, "id", "")
+    .Some(HistoryEntry {
+        Id = if id == "" { gio.UuidStringRandom() } else { id }
+        From = OriginFromId(sjson.TakeText(&member, "origin", "scanned"))
+        Text = value
+        Source = sjson.TakeText(&member, "source", "")
+        Format = sjson.TakeText(&member, "format", "qr")
+        Time = sjson.TakeInt(&member, "time", 0)
+    })
+}
+
+fn closedHistory(file String) History {
+    History {
+        Items = col.NewVec<HistoryEntry>()
+        Path = text.Copy(file)
+        LoadError = ""
+        depth = 0
+        dirty = false
+        changes = 0
+    }
+}
+
+/// Opens the history kept in a file.
+fn OpenHistory(file String) History {
+    var history = closedHistory(file)
+    history.Load()
+    history
+}
+
+/// Opens the history of the user, moving the one of the earlier application name first.
+fn OpenUserHistory() History {
+    const data = gio.XdgUserDataDir()
+    const file = gio.BuildFilename4(data, "singularity", "qrcodes", "history.json")
+    discard MigrateHistory(gio.BuildFilename4(data, "singularity", "decoder", "history.json"), file)
+    OpenHistory(file)
+}
+
+/// Moves an old history to its new place unless one is there already.
+fn MigrateHistory(old String, fresh String) bool {
+    if sinty.FileExists(fresh) || !sinty.FileExists(old) return false
+    discard sinty.MakePrivateFolder(path.Parent(fresh))
+    if gio.Rename(old, fresh) != 0 {
+        sit.Warning("", "qrcodes: the old history could not be moved to " + fresh)
+        return false
+    }
+    discard fs.RemoveEmptyDirectory(path.Parent(old))
+    true
+}
+
+struct sharedHistory {
+    history History
+    opened bool
+    seen i32
+    handlers sinty.Handlers
+}
+
+@threadlocal
+var historyState sharedHistory = sharedHistory { history = closedHistory("") opened = false seen = 0 handlers = sinty.NewHandlers() }
+
+/// Works on the history of the application and tells the listeners when it changed.
+fn WithHistory<T>(work fn(&History) T) T {
+    const answer = historyState.Edit(fn(&state sharedHistory) T capture(work) {
+        if !state.opened {
+            state.history = OpenUserHistory()
+            state.opened = true
+        }
+        work(&state.history)
+    })
+    tellHistoryChanged()
+    answer
+}
+
+fn tellHistoryChanged() void {
+    const waiting = historyState.Edit(fn(&state sharedHistory) Option<sinty.HandlerBatch> {
+        const changes = state.history.changes
+        if changes == state.seen return .None
+        state.seen = changes
+        .Some(state.handlers.Take())
+    }) else { return }
+    waiting.Call()
+    var pending = Option<sinty.HandlerBatch>.Some(waiting)
+    historyState.Edit(fn(&state sharedHistory) void capture(&pending) {
+        const batch = replace pending with .None else { return }
+        state.handlers.Restore($batch)
+    })
+}
+
+fn OnHistoryChanged($handler fn() void) i32 {
+    var pending Option<fn() void> = .Some($handler)
+    historyState.Edit(fn(&state sharedHistory) i32 capture(&pending) {
+        const added = replace pending with .None else { return -1 }
+        state.handlers.Add($added)
+    })
+}
+
+fn DisconnectHistory(id i32) void {
+    historyState.Edit(fn(&state sharedHistory) void capture(id) { state.handlers.Remove(id) })
+}

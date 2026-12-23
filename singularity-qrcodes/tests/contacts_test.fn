@@ -1,0 +1,85 @@
+package main
+
+import sinty.collections as col
+
+fn fixtures(name String) String { "../legacy/tests/fixtures/contacts/" + name }
+
+fn cardAt(cards col.Vec<ContactCard>, index i32) ContactCard {
+    const card = col.At<ContactCard>(cards, index)
+    card.Clone()
+}
+
+fn cardWithId(cards col.Vec<ContactCard>, uid String) ContactCard {
+    var found Option<ContactCard> = .None
+    cards.Each(fn(index i32, card ContactCard) void capture(uid, &found) {
+        discard index
+        if card.Uid == uid { found = .Some(card.Clone()) }
+    })
+    const card = found else { panic("no card " + uid) }
+    card
+}
+
+fn matching(cards col.Vec<ContactCard>, query String) i32 {
+    var count = 0
+    cards.Each(fn(index i32, card ContactCard) void capture(query, &count) {
+        discard index
+        if card.Matches(query) { count += 1 }
+    })
+    count
+}
+
+test "contacts of both stores" {
+    const cards = ReadAllContacts(fixtures("local"), fixtures("synced"))
+    expect(cards.Len() == 4)
+    expect(cardAt(cards, 0).DisplayName() == "Ada Lovelace")
+    expect(cardAt(cards, 1).DisplayName() == "Bob Café")
+    expect(cardAt(cards, 2).DisplayName() == "Grace Hopper")
+    expect(cardAt(cards, 3).DisplayName() == "Only Company Inc")
+    expect(cardAt(cards, 0).Source == "On This Computer")
+    expect(cardAt(cards, 1).Source == "Online Account")
+}
+
+test "contact fields" {
+    const cards = ReadContactsDir(fixtures("local"), "local")
+    expect(cards.Len() == 2)
+    const ada = cardWithId(cards, "ada-1")
+    const grace = cardWithId(cards, "urn:uuid:grace")
+    expect(ada.Org == "Analytical Engines, Ltd")
+    expect(ada.Phones.Len() == 2 && ada.Phones.At(0) == "+44 20 7946 0000")
+    expect(ada.Emails.Len() == 1 && ada.Emails.At(0) == "ada@example.org")
+    expect(ada.Addresses.At(0) == "12 St James, Square, London, SW1Y 4JH, United Kingdom")
+    expect(ada.Urls.At(0) == "https://example.org/ada")
+    expect(ada.Note == "First line\nsecond line with a very long text that the contacts app folds across two lines")
+    expect(grace.Name == "Grace Hopper")
+    expect(grace.Emails.At(0) == "grace@navy.example")
+    expect(grace.Phones.At(0) == "+1-555-0100")
+}
+
+test "a contact fills the form" {
+    const cards = ParseContacts("BEGIN:VCARD\nFN:Linus\nTEL:1\nTEL:2\nEMAIL:a@b.c\nEND:VCARD\n", "x")
+    expect(cards.Len() == 1)
+    const info = cardAt(cards, 0).ToInfo()
+    expect(info.Name == "Linus")
+    expect(info.Phone == "1")
+    expect(info.Email == "a@b.c")
+    expect(info.Org == "" && info.Url == "")
+    const content = ParseContent(PayloadContact(info))
+    expect(content.Kind.Id() == ContentKind.Contact.Id())
+    expect(content.Field("name") == "Linus")
+    expect(content.Field("phone") == "1")
+}
+
+test "contacts search" {
+    const cards = ReadAllContacts(fixtures("local"), fixtures("synced"))
+    expect(matching(cards, "BAKERY") == 1)
+    expect(matching(cards, "+44 20 7946") == 1)
+    expect(matching(cards, "navy.example") == 1)
+    expect(matching(cards, "") == 4)
+}
+
+test "missing and broken contacts" {
+    expect(ReadAllContacts("/nonexistent/qrcodes/a", "/nonexistent/qrcodes/b").Len() == 0)
+    expect(ParseContacts("BEGIN:VCARD\nFN:Cut off", "x").Len() == 0)
+    expect(ParseContacts("", "x").Len() == 0)
+    expect(ParseContacts("FN:Outside\nBEGIN:VCARD\nFN:Inside\nEND:VCARD", "x").Len() == 1)
+}

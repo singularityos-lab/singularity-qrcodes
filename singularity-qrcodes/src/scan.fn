@@ -1,0 +1,62 @@
+package main
+
+import sinty.collections as col
+import sinty.qr
+import sinty
+import sit
+import sit.gio
+import std.bytes
+import texts
+
+/// Tells whether this computer can read codes from pictures.
+fn ScanAvailable() bool { qr.DecodeAvailable() }
+
+fn codesFrom(pairs texts.List) col.Vec<Decoded> {
+    var found = col.NewVec<Decoded>()
+    var seen = texts.NewList()
+    var index = 0
+    while index + 1 < pairs.Len() {
+        const id = pairs.At(index)
+        const value = pairs.At(index + 1)
+        index += 2
+        const mark = id + "\n" + value
+        if seen.Contains(mark) { continue }
+        seen.Append(text.Copy(mark))
+        found.Push(NewDecoded(FormatFromId(id), value))
+    }
+    found
+}
+
+/// Reads the codes of a camera frame in RGBA pixels.
+fn DecodeFrame(pixels bytes.Bytes, width i32, height i32, stride u64) col.Vec<Decoded> {
+    codesFrom(qr.DecodePixels(pixels, width, height, stride, false, false))
+}
+
+/// Reads the codes of a picture.
+fn DecodeTexture(texture sit.Texture) col.Vec<Decoded> {
+    const pixels = texture.Download(.R8G8B8A8) else { return col.NewVec<Decoded>() }
+    codesFrom(qr.DecodePixels(pixels.Data, texture.GetWidth(), texture.GetHeight(), pixels.Stride, true, true))
+}
+
+/// Why a picture could not be read.
+enum ScanProblem {
+    Missing
+    Forbidden
+    NotAPicture
+}
+
+/// Reads the codes of a picture file held in memory; it may run on any thread.
+fn DecodePictureData(data bytes.Bytes) Option<col.Vec<Decoded>> {
+    const picture = sit.DecodePicture(data) else { return .None }
+    .Some(codesFrom(qr.DecodePixels(picture.Data, picture.Width, picture.Height, picture.Stride, true, true)))
+}
+
+/// Reads the codes of an image file, or says why it cannot be opened.
+fn DecodeFile(path String) Result<col.Vec<Decoded>, ScanProblem> {
+    const data = gio.ReadBytesFile(path, 1073741824) else {
+        if !sinty.FileExists(path) return .Err(.Missing)
+        return .Err(if gio.Access(path, 4) == 0 { .NotAPicture } else { .Forbidden })
+    }
+    const codes = DecodePictureData(data) else { return .Err(.NotAPicture) }
+    .Ok($codes)
+}

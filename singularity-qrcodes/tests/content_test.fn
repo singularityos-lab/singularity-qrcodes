@@ -1,0 +1,234 @@
+package main
+
+import std.text
+
+fn wifiOf(content Content) WifiInfo {
+    match content.Wifi {
+        Some(info): info.Copy()
+        None: panic("no network")
+    }
+}
+
+fn isSecret(content Content, key String) bool {
+    var secret = false
+    content.Fields.Each(fn(index i32, field Field) void capture(key, &secret) {
+        discard index
+        if field.Key == key { secret = field.Secret }
+    })
+    secret
+}
+
+fn firstField(content Content) String {
+    var name = ""
+    content.Fields.Each(fn(index i32, field Field) void capture(&name) {
+        if index == 0 { name = text.Copy(field.Key) }
+    })
+    name
+}
+
+test "content wifi basic" {
+    const c = ParseContent("WIFI:T:WPA;S:HomeNet;P:secret123;;")
+    expect(c.Kind.Id() == ContentKind.Wifi.Id())
+    expect(wifiOf(c).Ssid == "HomeNet")
+    expect(wifiOf(c).Security == "WPA")
+    expect(wifiOf(c).Password == "secret123")
+    expect(!wifiOf(c).Hidden)
+    expect(c.Title == "HomeNet")
+    expect(c.Field("password") == "secret123")
+    expect(isSecret(c, "password"))
+}
+
+test "content wifi escapes" {
+    const c = ParseContent("WIFI:S:My\\;Net\\,work\\:5G\\\\;T:WPA;P:pa\\;ss\\:wo\\,rd\\\\x;H:true;;")
+    expect(c.Kind.Id() == ContentKind.Wifi.Id())
+    expect(wifiOf(c).Ssid == "My;Net,work:5G\\")
+    expect(wifiOf(c).Password == "pa;ss:wo,rd\\x")
+    expect(wifiOf(c).Hidden)
+    const q = ParseContent("WIFI:S:say \\\"hi\\\";T:nopass;;")
+    expect(wifiOf(q).Ssid == "say \"hi\"")
+    expect(wifiOf(q).Security == "nopass")
+    expect(q.Field("password") == "")
+}
+
+test "content wifi field order and case" {
+    const c = ParseContent("wifi:p:abc;s:Cafe;t:wep;;")
+    expect(c.Kind.Id() == ContentKind.Wifi.Id())
+    expect(wifiOf(c).Ssid == "Cafe")
+    expect(wifiOf(c).Security == "WEP")
+    expect(wifiOf(c).Password == "abc")
+    const none = ParseContent("WIFI:S:Open;;")
+    expect(wifiOf(none).Security == "nopass")
+    const implied = ParseContent("WIFI:S:Implied;P:hunter22;;")
+    expect(wifiOf(implied).Security == "WPA")
+    const sae = ParseContent("WIFI:T:SAE;S:New;P:x;;")
+    expect(wifiOf(sae).Security == "SAE")
+    const trailing = ParseContent("WIFI:S:ends\\\\;T:WPA;P:x;;")
+    expect(wifiOf(trailing).Ssid == "ends\\")
+}
+
+test "content wifi without ssid is text" {
+    const c = ParseContent("WIFI:T:WPA;P:x;;")
+    expect(c.Kind.Id() == ContentKind.Text.Id())
+}
+
+test "content split escaped" {
+    const parts = SplitEscaped("a\\;b;c\\\\;d", 59)
+    expect(parts.Len() == 3)
+    expect(parts.At(0) == "a\\;b")
+    expect(parts.At(1) == "c\\\\")
+    expect(parts.At(2) == "d")
+    expect(Unescape("a\\;b\\,c\\:d\\\\e") == "a;b,c:d\\e")
+}
+
+test "content mecard" {
+    const c = ParseContent("MECARD:N:Lovelace,Ada;TEL:+441234567;EMAIL:ada@example.Org;URL:https://ada.example;ADR:12 St James\\, London;NOTE:First programmer\\; mathematician;BDAY:18151210;;")
+    expect(c.Kind.Id() == ContentKind.Contact.Id())
+    expect(c.Field("name") == "Ada Lovelace")
+    expect(c.Title == "Ada Lovelace")
+    expect(c.Field("phone") == "+441234567")
+    expect(c.Field("email") == "ada@example.org")
+    expect(c.Field("url") == "https://ada.example")
+    expect(c.Field("address") == "12 St James, London")
+    expect(c.Field("note") == "First programmer; mathematician")
+    expect(c.Field("birthday") == "1815-12-10")
+    const multi = ParseContent("MECARD:N:Solo;TEL:1;TEL:2;;")
+    expect(multi.Field("name") == "Solo")
+    expect(multi.Values("phone").Len() == 2)
+}
+
+test "content vcard" {
+    const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Hopper;Grace;Brewster;;\r\nFN:Grace Hopper\r\nORG:US Navy;Computing\r\nTITLE:Rear Admiral\r\nTEL;TYPE=CELL:+1 555 0100\r\nTEL;TYPE=WORK:+1 555 0199\r\nEMAIL;TYPE=INTERNET:grace@example.com\r\nADR;TYPE=HOME:;;1 Main St;Arlington;VA;22201;USA\r\nNOTE:Found the first\\, actual bug\\nin 1947\r\nURL:https://example.com/gra\r\n ce\r\nitem1.X-ABLABEL:ignored\r\nEND:VCARD\r\n"
+    const c = ParseContent(card)
+    expect(c.Kind.Id() == ContentKind.Contact.Id())
+    expect(c.Field("name") == "Grace Hopper")
+    expect(firstField(c) == "name")
+    expect(c.Field("org") == "US Navy Computing")
+    expect(c.Field("title") == "Rear Admiral")
+    expect(c.Values("phone").Len() == 2)
+    expect(c.Values("phone").At(1) == "+1 555 0199")
+    expect(c.Field("email") == "grace@example.com")
+    expect(c.Field("address") == "1 Main St, Arlington, VA, 22201, USA")
+    expect(c.Field("note") == "Found the first, actual bug\nin 1947")
+    expect(c.Field("url") == "https://example.com/grace")
+    const no_fn = ParseContent("BEGIN:VCARD\nVERSION:2.1\nN:Turing;Alan\nEND:VCARD")
+    expect(no_fn.Field("name") == "Alan Turing")
+    expect(IsVcard(" BEGIN:VCARD\nEND:VCARD"))
+}
+
+test "content urls" {
+    const c = ParseContent("https://www.example.org/path?q=1#frag")
+    expect(c.Kind.Id() == ContentKind.Url.Id())
+    expect(c.Url == "https://www.example.org/path?q=1#frag")
+    expect(c.Title == "www.example.org")
+    const bare = ParseContent("www.example.com/x")
+    expect(bare.Kind.Id() == ContentKind.Url.Id())
+    expect(bare.Url == "https://www.example.com/x")
+    const up = ParseContent("HTTP://EXAMPLE.COM")
+    expect(up.Kind.Id() == ContentKind.Url.Id())
+    expect(ParseContent("http://localhost:8080/").Kind.Id() == ContentKind.Url.Id())
+    expect(ParseContent("https://nodot").Kind.Id() == ContentKind.Text.Id())
+    expect(ParseContent("see https://example.com now").Kind.Id() == ContentKind.Text.Id())
+    expect(ParseContent("javascript:alert(1)").Kind.Id() == ContentKind.Text.Id())
+    expect(ParseContent("  https://example.com  \n").Kind.Id() == ContentKind.Url.Id())
+}
+
+test "content geo" {
+    const c = ParseContent("geo:45.4642,9.19,120?q=Duomo%20di%20Milano")
+    expect(c.Kind.Id() == ContentKind.Geo.Id())
+    expect(c.Field("latitude") == "45.4642")
+    expect(c.Field("longitude") == "9.19")
+    expect(c.Field("altitude") != "")
+    expect(c.Field("label") == "Duomo di Milano")
+    expect(c.Title == "Duomo di Milano")
+    expect(text.StartsWith(c.Url, "https://www.openstreetmap.org/?mlat=45.4642&mlon=9.19"))
+    const neg = ParseContent("GEO:-33.8568,151.2153;u=35")
+    expect(neg.Kind.Id() == ContentKind.Geo.Id())
+    expect(neg.Title == "-33.8568, 151.2153")
+    expect(ParseContent("geo:95,10").Kind.Id() == ContentKind.Text.Id())
+    expect(ParseContent("geo:abc").Kind.Id() == ContentKind.Text.Id())
+}
+
+test "content mailto" {
+    const c = ParseContent("mailto:someone@example.com?subject=Hello%20there&body=Line+one&cc=boss@example.com")
+    expect(c.Kind.Id() == ContentKind.Email.Id())
+    expect(c.Field("to") == "someone@example.com")
+    expect(c.Field("subject") == "Hello there")
+    expect(c.Field("body") == "Line one")
+    expect(c.Field("cc") == "boss@example.com")
+    expect(c.Title == "someone@example.com")
+    const m = ParseContent("MATMSG:TO:a@b.c;SUB:Hi\\; there;BODY:Text;;")
+    expect(m.Kind.Id() == ContentKind.Email.Id())
+    expect(m.Field("subject") == "Hi; there")
+    expect(m.Url == "mailto:a@b.c?subject=Hi%3B%20there&body=Text")
+}
+
+test "content tel and sms" {
+    const t = ParseContent("tel:+39%20055%20123")
+    expect(t.Kind.Id() == ContentKind.Phone.Id())
+    expect(t.Title == "+39 055 123")
+    const s = ParseContent("SMSTO:+15551234:Hello: world")
+    expect(s.Kind.Id() == ContentKind.Sms.Id())
+    expect(s.Field("phone") == "+15551234")
+    expect(s.Field("body") == "Hello: world")
+    expect(s.Url == "sms:+15551234?body=Hello%3A%20world")
+    const s2 = ParseContent("sms:+15551234?body=Ciao%20a%20tutti")
+    expect(s2.Kind.Id() == ContentKind.Sms.Id())
+    expect(s2.Field("body") == "Ciao a tutti")
+    expect(ParseContent("tel:").Kind.Id() == ContentKind.Text.Id())
+}
+
+test "content otpauth" {
+    const c = ParseContent("otpauth://totp/ACME%20Co:john@example.com?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=ACME%20Co&algorithm=SHA1&digits=6&period=30")
+    expect(c.Kind.Id() == ContentKind.Otp.Id())
+    expect(c.Field("issuer") == "ACME Co")
+    expect(c.Field("account") == "john@example.com")
+    expect(c.Field("secret") == "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ")
+    expect(c.Field("digits") == "6")
+    expect(c.Title == "ACME Co(john@example.com)")
+    expect(isSecret(c, "secret"))
+    const h = ParseContent("otpauth://hotp/Bank:carol?secret=GEZDGNBVGY3TQOJQ&counter=5")
+    expect(h.Kind.Id() == ContentKind.Otp.Id())
+    expect(h.Field("counter") == "5")
+    expect(ParseContent("otpauth://totp/NoSecret?issuer=x").Kind.Id() == ContentKind.Text.Id())
+    expect(ParseContent("otpauth://other/x?secret=A").Kind.Id() == ContentKind.Text.Id())
+}
+
+test "content text" {
+    const c = ParseContent("Just some words\nand a second line")
+    expect(c.Kind.Id() == ContentKind.Text.Id())
+    expect(c.Title == "Just some words")
+    expect(c.Raw == "Just some words\nand a second line")
+    expect(c.Fields.Len() == 0)
+    const long = ParseContent(repeated("x", 200))
+    expect(codeCount(long.Title) == 81)
+    expect(ParseContent("").Kind.Id() == ContentKind.Text.Id())
+}
+
+test "content product codes" {
+    const c = ParseCode("4006381333931", CodeFormat.EAN13)
+    expect(c.Kind.Id() == ContentKind.Product.Id())
+    expect(c.Format.Id() == CodeFormat.EAN13.Id())
+    expect(c.Title == "4006381333931")
+    expect(c.Field("code") == "4006381333931")
+    expect(c.Field("format") == "EAN-13")
+    expect(c.Field("isbn") == "" && c.Field("check") == "")
+    expect(c.Summary() == "Product Code, EAN-13")
+    const book = ParseCode("9780306406157", CodeFormat.EAN13)
+    expect(book.Field("isbn") == "9780306406157")
+    const bad = ParseCode("4006381333932", CodeFormat.EAN13)
+    expect(bad.Field("check") != "")
+    const upc = ParseCode("036000291452", CodeFormat.UPCA)
+    expect(upc.Kind.Id() == ContentKind.Product.Id() && upc.Format.Id() == CodeFormat.UPCA.Id())
+    const link = ParseCode("https://example.org/p/1", CodeFormat.CODE128)
+    expect(link.Kind.Id() == ContentKind.Url.Id() && link.Format.Id() == CodeFormat.CODE128.Id())
+    expect(link.Summary() == "Web Link, Code 128")
+    const qr = ParseCode("hello", CodeFormat.QR)
+    expect(qr.Kind.Id() == ContentKind.Text.Id() && qr.Summary() == "Text")
+    expect(ProductSearch("4006381333931", "duckduckgo") == "https://duckduckgo.com/?q=4006381333931")
+    expect(ProductSearch("4006381333931", "openfoodfacts") == "https://world.openfoodfacts.org/product/4006381333931")
+    expect(ProductSearch("a b&c", "google") == "https://www.google.com/search?q=a%20b%26c")
+    expect(BookLookup("9780306406157") == "https://openlibrary.org/isbn/9780306406157")
+    expect(FormatFromId("upca") == CodeFormat.UPCA)
+    expect(FormatFromId("nonsense") == CodeFormat.QR)
+    for kind in Barcodes() { expect(FormatFromId(kind.Id()).Id() == kind.Id()) }
+}

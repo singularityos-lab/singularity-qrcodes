@@ -1,0 +1,68 @@
+package main
+
+import sinty.collections as col
+import std.text
+import texts
+
+/// The codes read from one source, or why there are none.
+struct ScanGroup implements col.Cloner<ScanGroup> {
+    Source String
+    Error String
+    Codes col.Vec<Decoded>
+
+    fn Clone(self) ScanGroup {
+        ScanGroup { Source = text.Copy(self.Source) Error = text.Copy(self.Error) Codes = col.CloneVec<Decoded>(self.Codes) }
+    }
+}
+
+fn NewScanGroup(source String) ScanGroup {
+    ScanGroup { Source = text.Copy(source) Error = "" Codes = col.NewVec<Decoded>() }
+}
+
+/// One CSV field, quoted when needed and never read as a formula by a spreadsheet.
+fn CsvField(raw String) String {
+    var value = text.Copy(raw)
+    const starts = ["=", "+", "-", "@", "\t", "\r"]
+    for start in starts {
+        if text.StartsWith(raw, start) { value = "'" + raw }
+    }
+    const quote = text.Contains(value, ",") || text.Contains(value, "\"") || text.Contains(value, "\n") ||
+        text.Contains(value, "\r") || texts.TrimSpace(value) != value
+    if !quote return value
+    "\"" + texts.Replace(value, "\"", "\"\"") + "\""
+}
+
+fn CsvRow(values [String]) String {
+    var fields = texts.NewList()
+    for value in values { fields.Append(CsvField(value)) }
+    texts.Join(fields, ",") + "\r\n"
+}
+
+/// The scan results as a CSV document with a header row.
+fn CsvDocument(groups col.Vec<ScanGroup>) String {
+    var rows = texts.NewList()
+    rows.Append(CsvRow([Tr("File"), Tr("Format"), Tr("Type"), Tr("Content")]))
+    groups.Each(fn(at i32, group ScanGroup) void capture(&rows) {
+        discard at
+        if group.Codes.Len() == 0 {
+            const reason = if group.Error == "" { Tr("No code found") } else { text.Copy(group.Error) }
+            rows.Append(CsvRow([text.Copy(group.Source), "", reason, ""]))
+            return
+        }
+        group.Codes.Each(fn(index i32, code Decoded) void capture(&rows, group) {
+            discard index
+            const content = ParseCode(code.Text, code.Format)
+            rows.Append(CsvRow([text.Copy(group.Source), code.Format.Label(), content.Kind.Label(), text.Copy(code.Text)]))
+        })
+    })
+    texts.Join(rows, "")
+}
+
+fn CsvCount(groups col.Vec<ScanGroup>) i32 {
+    var count = 0
+    groups.Each(fn(at i32, group ScanGroup) void capture(&count) {
+        discard at
+        count += group.Codes.Len()
+    })
+    count
+}

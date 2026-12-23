@@ -1,0 +1,306 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.json as sjson
+import sinty.qr
+import sit.gio
+import std.bytes
+import std.format
+import std.json
+import std.path
+import std.text
+import texts
+
+struct intentProblem {
+    failure sinty.IntentFailure
+    message String
+}
+
+fn intentFault(failure sinty.IntentFailure, message String) intentProblem {
+    intentProblem { failure = failure message = text.Copy(message) }
+}
+
+struct payloadAnswer {
+    kind String
+    value String
+}
+
+fn trimmed(&object json.Object, key String) String { texts.TrimSpace(sjson.TakeText(&object, key, "")) }
+
+fn wifiPayload(&object json.Object) Result<payloadAnswer, intentProblem> {
+    const ssid = trimmed(&object, "ssid")
+    if ssid == "" return .Err(intentFault(.InvalidArgument, "give the network name in wifi.ssid"))
+    const password = sjson.TakeText(&object, "password", "")
+    const asked = gio.Utf8Strup(trimmed(&object, "security"))
+    const open = if password == "" { "nopass" } else { "WPA" }
+    const info = WifiInfo {
+        Ssid = ssid
+        Security = if asked == "" { open } else { qr.NormalizeWifiSecurity(asked) }
+        Password = password
+        Hidden = sjson.TakeBool(&object, "hidden", false)
+    }
+    .Ok(payloadAnswer { kind = "wifi" value = PayloadWifi(info) })
+}
+
+fn contactPayload(&object json.Object) Result<payloadAnswer, intentProblem> {
+    const info = ContactInfo {
+        Name = trimmed(&object, "name")
+        Org = trimmed(&object, "org")
+        Phone = trimmed(&object, "phone")
+        Email = trimmed(&object, "email")
+        Url = trimmed(&object, "url")
+        Address = trimmed(&object, "address")
+        Note = trimmed(&object, "note")
+    }
+    if info.IsEmpty() return .Err(intentFault(.InvalidArgument, "the contact has no fields"))
+    .Ok(payloadAnswer { kind = "contact" value = PayloadContact(info) })
+}
+
+fn askedPayload(&arguments json.Object) Result<payloadAnswer, intentProblem> {
+    match sjson.TakeObject(&arguments, "wifi") {
+        Some(found): {
+            var object = $found
+            return wifiPayload(&object)
+        }
+        None: {}
+    }
+    match sjson.TakeObject(&arguments, "contact") {
+        Some(found): {
+            var object = $found
+            return contactPayload(&object)
+        }
+        None: {}
+    }
+    const value = sjson.TakeText(&arguments, "text", "")
+    if texts.TrimSpace(value) == "" return .Err(intentFault(.InvalidArgument, "give text, wifi or contact"))
+    const kind = ParseContent(value).Kind.Id()
+    .Ok(payloadAnswer { kind = kind value = value })
+}
+
+fn fromHome(file String) String {
+    if !text.StartsWith(file, "~/") return text.Copy(file)
+    gio.BuildFilename(gio.HomeDirectory(), After(file, 2))
+}
+
+/// The Pictures folder, or the home folder when there is none.
+fn PicturesFolder() String {
+    const folder = gio.GetUserSpecialDir(.Pictures) else { return gio.HomeDirectory() }
+    folder
+}
+
+fn targetFile(asked String, kind String, suffix String) Result<String, intentProblem> {
+    if asked != "" {
+        const file = fromHome(asked)
+        if !path.IsAbsolute(file) return .Err(intentFault(.InvalidArgument, "path must be absolute"))
+        if sinty.FileExists(file) return .Err(intentFault(.Failed, file + " already exists"))
+        return .Ok(file)
+    }
+    const folder = PicturesFolder()
+    discard sinty.MakeFolder(folder)
+    const name = "QR " + kind
+    var candidate = gio.BuildFilename(folder, name + suffix)
+    var number = 2
+    while sinty.FileExists(candidate) {
+        candidate = gio.BuildFilename(folder, name + " " + format.I32(number) + suffix)
+        number += 1
+    }
+    .Ok(candidate)
+}
+
+fn member(key String, value String) String { texts.JSONText(key) + ":" + texts.JSONText(value) }
+
+fn describe(content Content, reveal bool) String {
+    var members = texts.NewList()
+    members.Append(member("kind", content.Kind.Id()))
+    if content.Title != "" { members.Append(member("title", content.Title)) }
+    var fields = texts.NewList()
+    content.Fields.Each(fn(index i32, field Field) void capture(reveal, &fields) {
+        discard index
+        if !field.Secret || reveal { fields.Append(member(field.Key, field.Value)) }
+    })
+    members.Append("\"fields\":{" + texts.Join(fields, ",") + "}")
+    if reveal || !content.Kind.HoldsSecret() {
+        members.Append(member("text", content.Raw))
+    } else {
+        members.Append(member("note", "the password or secret it carries is not shown"))
+    }
+    texts.Join(members, ",")
+}
+
+fn writeText(file String, content String) Result<void, intentProblem> {
+    gio.FileSetContents(file, bytes.FromText(content)) else problem { return .Err(intentFault(.Failed, problem.Message)) }
+    .Ok
+}
+
+fn asIntentProblem(result Result<void, String>) Result<void, intentProblem> {
+    match result {
+        Ok: .Ok
+        Err(problem): .Err(intentFault(.Failed, problem))
+    }
+}
+
+fn writeCode(kind CodeFormat, value String, vector bool, file String) Result<String, intentProblem> {
+    if kind.IsLinear() {
+        const bar = EncodeBarcode(kind, value) else problem { return .Err(intentFault(.Failed, problem)) }
+        const saved = if vector { writeText(file, BarcodeSvg(bar, 3)) } else { asIntentProblem(SaveBarcodePng(bar, 3, file)) }
+        saved else problem { return .Err($problem) }
+        return .Ok(text.Copy(bar.Text))
+    }
+    const code = qr.EncodeText(value, .Medium, -1) else problem { return .Err(intentFault(.Failed, qr.DescribeError(problem))) }
+    const saved = if vector { writeText(file, Svg(code, 8)) } else { asIntentProblem(SavePng(code, 10, file)) }
+    saved else problem { return .Err($problem) }
+    .Ok(text.Copy(value))
+}
+
+fn holds(codes col.Vec<Decoded>, value String) bool {
+    var found = false
+    codes.Each(fn(index i32, code Decoded) void capture(value, &found) {
+        discard index
+        if text.Equal(code.Text, value) { found = true }
+    })
+    found
+}
+
+fn createCode(&arguments json.Object) Result<String, intentProblem> {
+    const asked = askedPayload(&arguments) else problem { return .Err($problem) }
+    const kind = FormatFromId(trimmed(&arguments, "format"))
+    const wanted = trimmed(&arguments, "path")
+    const vector = trimmed(&arguments, "image") == "svg" || text.EndsWith(wanted, ".svg")
+    var shown = text.Copy(asked.kind)
+    if kind.IsLinear() {
+        if shown != "text" && shown != "url" && shown != "product" {
+            return .Err(intentFault(.InvalidArgument, "a " + kind.Label() + " barcode holds digits or plain text, not a " + shown))
+        }
+        shown = kind.Id()
+    }
+    const file = targetFile(wanted, shown, if vector { ".svg" } else { ".png" }) else problem { return .Err($problem) }
+    const value = writeCode(kind, asked.value, vector, file) else problem { return .Err($problem) }
+    var verified = false
+    if !vector && ScanAvailable() {
+        match DecodeFile(file) {
+            Ok(codes): {
+                verified = holds(codes, value)
+                if !verified {
+                    discard sinty.RemoveFile(file)
+                    return .Err(intentFault(.Failed, "the saved image does not read back as the same code"))
+                }
+            }
+            Err(_): {}
+        }
+    }
+    const name = path.FileName(file)
+    const formatName = kind.Id()
+    const entry = WithHistory<HistoryEntry>(fn(&history History) HistoryEntry capture(value, name, formatName) {
+        history.Add(.Generated, value, name, -1, formatName)
+    })
+    var answer = "{" + member("path", file) + "," + member("format", formatName) + "," + member("kind", shown)
+    answer = answer + ",\"verified_by_reading_back\":" + if verified { "true" } else { "false" }
+    .Ok(answer + "," + member("history_id", entry.Id) + "," +
+        member("undo", "delete " + file + " and qrcodes_forget with id " + entry.Id) + "}")
+}
+
+fn readCodes(&arguments json.Object) Result<String, intentProblem> {
+    if !ScanAvailable() return .Err(intentFault(.NotSupported, "this build of QR Codes cannot read images"))
+    const file = fromHome(trimmed(&arguments, "path"))
+    if file == "" || !sinty.FileExists(file) || sinty.IsFolder(file) return .Err(intentFault(.NotFound, "no image at " + file))
+    const reveal = sinty.AgentBool(&arguments, "reveal")
+    const codes = DecodeFile(file) else problem { return .Err(intentFault(.Failed, readError(problem))) }
+    var items = texts.NewList()
+    codes.Each(fn(index i32, code Decoded) void capture(reveal, &items) {
+        discard index
+        items.Append("{" + member("format", code.Format.Id()) + "," + describe(ParseCode(code.Text, code.Format), reveal) + "}")
+    })
+    const note = if codes.Len() == 0 { "," + member("note", "no code found in the image") } else { "" }
+    .Ok("{\"codes\":[" + texts.Join(items, ",") + "]" + note + "}")
+}
+
+fn timeText(seconds i64) String {
+    const moment = gio.NewDateTimeFromUnixLocal(seconds) else { return "" }
+    const shown = moment.FormatIso8601() else { return "" }
+    shown
+}
+
+fn entryMatches(entry HistoryEntry, content Content, query String) bool {
+    if query == "" || text.Contains(gio.Utf8Casefold(content.Title), query) return true
+    !content.Kind.HoldsSecret() && text.Contains(gio.Utf8Casefold(entry.Text), query)
+}
+
+fn listHistory(&arguments json.Object) Result<String, intentProblem> {
+    const query = gio.Utf8Casefold(trimmed(&arguments, "query"))
+    const limit = i32.From(sinty.AgentNumber(&arguments, "limit", 20, 1, 100)) else { 20 }
+    const items = WithHistory<texts.List>(fn(&history History) texts.List capture(query, limit) {
+        history.Load()
+        var found = texts.NewList()
+        history.Items.Each(fn(index i32, entry HistoryEntry) void capture(query, limit, &found) {
+            discard index
+            const content = ParseCode(entry.Text, FormatFromId(entry.Format))
+            if found.Len() >= limit || !entryMatches(entry, content, query) return
+            found.Append("{" + member("id", entry.Id) + "," + member("origin", entry.From.Id()) + "," +
+                member("format", entry.Format) + "," + member("time", timeText(entry.Time)) + "," + describe(content, false) + "}")
+        })
+        found
+    })
+    .Ok("[" + texts.Join(items, ",") + "]")
+}
+
+fn hasEntry(history History, id String) bool {
+    var found = false
+    history.Items.Each(fn(index i32, entry HistoryEntry) void capture(id, &found) {
+        discard index
+        if entry.Id == id { found = true }
+    })
+    found
+}
+
+fn forgetEntry(&arguments json.Object) Result<String, intentProblem> {
+    const id = trimmed(&arguments, "id")
+    const known = WithHistory<bool>(fn(&history History) bool capture(id) { hasEntry(history, id) })
+    if !known return .Err(intentFault(.NotFound, "no history entry " + id))
+    const file = WithHistory<String>(fn(&history History) String capture(id) {
+        history.Remove(id)
+        text.Copy(history.Path)
+    })
+    if hasEntry(OpenHistory(file), id) return .Err(intentFault(.Failed, "the entry is still in the history"))
+    .Ok("{" + member("forgotten", id) + "}")
+}
+
+fn answerWith(call sinty.AgentCall, work fn(&json.Object) Result<String, intentProblem>) void {
+    var arguments = sinty.AgentArguments(call)
+    match work(&arguments) {
+        Ok(answer): sinty.ReplyIntent(call, answer)
+        Err(problem): sinty.FailIntent(call, problem.failure, problem.message)
+    }
+}
+
+/// Adds what the system agent can ask of QR Codes.
+fn InstallIntents(host sinty.AppHost) void {
+    host.AddIntent(
+        "qrcodes_create",
+        "Make a QR code (or a barcode with format ean13, ean8, upca, code128) from text, a link, a Wi-Fi network or a contact, saved as a PNG or SVG image in Pictures unless path is given.",
+        "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"wifi\":{\"type\":\"object\",\"properties\":{\"ssid\":{\"type\":\"string\"},\"password\":{\"type\":\"string\"},\"security\":{\"type\":\"string\",\"enum\":[\"WPA\",\"SAE\",\"WEP\",\"nopass\"]},\"hidden\":{\"type\":\"boolean\"}}},\"contact\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"org\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"url\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"note\":{\"type\":\"string\"}}},\"format\":{\"type\":\"string\",\"enum\":[\"qr\",\"ean13\",\"ean8\",\"upca\",\"code128\"]},\"image\":{\"type\":\"string\",\"enum\":[\"png\",\"svg\"]},\"path\":{\"type\":\"string\"}}}",
+        .Undoable,
+        fn(call sinty.AgentCall) void { answerWith(call, createCode) }
+    )
+    host.AddIntent(
+        "qrcodes_read",
+        "Read the QR codes and barcodes in an image file and say what they hold. Wi-Fi passwords and two-factor secrets are left out unless reveal is true.",
+        "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"reveal\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
+        .Read,
+        fn(call sinty.AgentCall) void { answerWith(call, readCodes) }
+    )
+    host.AddIntent(
+        "qrcodes_history",
+        "Codes recently scanned or made in QR Codes, newest first. Wi-Fi passwords and two-factor secrets are left out.",
+        "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}}}",
+        .Read,
+        fn(call sinty.AgentCall) void { answerWith(call, listHistory) }
+    )
+    host.AddIntent(
+        "qrcodes_forget",
+        "Remove one entry from the QR Codes history.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}",
+        .Undoable,
+        fn(call sinty.AgentCall) void { answerWith(call, forgetEntry) }
+    )
+}

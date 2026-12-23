@@ -1,0 +1,309 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.media
+import sit
+import sit.gio
+import std.text
+
+fn decodeInterval() i64 { 250000 }
+
+/// What a running camera tells the window.
+enum CameraEvent {
+    Frame
+    Decoded(col.Vec<Decoded>)
+    Failed(String)
+}
+
+struct cameraRun {
+    chain media.Element
+    frames media.FrameWatch
+    messages Option<media.BusWatch>
+}
+
+struct cameraRecord {
+    generation u32
+    running bool
+    decoding bool
+    lastDecode i64
+    descriptor i32
+    source String
+    paintable Option<sit.LivePaintable>
+    run Option<cameraRun>
+    handler Option<fn(CameraEvent) void>
+    failed Option<fn(CameraProblem) void>
+}
+
+@threadlocal
+var camera cameraRecord = cameraRecord {
+    generation = 0 running = false decoding = false lastDecode = 0 descriptor = -1 source = "" paintable = .None run = .None handler = .None failed = .None
+}
+
+/// Why the camera could not start; Cancelled when the user closed the request.
+enum CameraProblem {
+    Cancelled
+    Message(String)
+}
+
+fn CameraRunning() bool { camera.With(fn(state cameraRecord) bool { state.running }) }
+
+fn currentGeneration(generation u32) bool {
+    camera.With(fn(state cameraRecord) bool capture(generation) { state.generation == generation })
+}
+
+fn tellCamera(generation u32, $event CameraEvent) void {
+    const handler = camera.Edit(fn(&state cameraRecord) Option<fn(CameraEvent) void> capture(generation) {
+        if state.generation != generation return .None
+        replace state.handler with .None
+    }) else { return }
+    handler(event)
+    var pending Option<fn(CameraEvent) void> = .Some(handler)
+    camera.Edit(fn(&state cameraRecord) void capture(generation, &pending) {
+        const back = replace pending with .None else { return }
+        if state.generation == generation && state.handler.IsNone() { state.handler = .Some($back) }
+    })
+}
+
+/// Stops the camera and lets go of its descriptor.
+fn StopCamera() void {
+    const descriptor = camera.Edit(fn(&state cameraRecord) i32 {
+        state.generation += 1
+        state.running = false
+        state.decoding = false
+        state.handler = .None
+        const taken = state.descriptor
+        state.descriptor = -1
+        taken
+    })
+    const run = camera.Edit(fn(&state cameraRecord) Option<cameraRun> { replace state.run with .None })
+    match run {
+        Some(live): {
+            const cameraRun { chain frames messages } = live
+            var ended = frames
+            ended.Stop()
+            discard chain.SetState(.Null)
+            match messages {
+                Some(watch): {
+                    var closed = $watch
+                    closed.Stop()
+                }
+                None: {}
+            }
+        }
+        None: {}
+    }
+    if descriptor >= 0 { sinty.ClosePortalDescriptor(descriptor) }
+}
+
+/// Opens the camera and shows it in paintable: through the desktop portal when it offers one, else the first one of the computer.
+fn StartCamera(paintable sit.LivePaintable, $handler fn(CameraEvent) void, $failed fn(CameraProblem) void) void {
+    StopCamera()
+    var pending Option<fn(CameraEvent) void> = .Some($handler)
+    var refusal Option<fn(CameraProblem) void> = .Some($failed)
+    const generation = camera.Edit(fn(&state cameraRecord) u32 capture(&pending, &refusal, paintable) {
+        state.failed = replace refusal with .None
+        state.paintable = .Some(paintable)
+        state.handler = replace pending with .None
+        state.generation
+    })
+    if media.NewElement("pipewiresrc").IsNone() {
+        startLocal(generation, false)
+        return
+    }
+    sinty.PortalCameraPresent(fn(present bool) void capture(generation) {
+        if !currentGeneration(generation) return
+        if !present {
+            startLocal(generation, false)
+            return
+        }
+        sinty.NewPortalRequest().OpenCamera(fn($opened Result<i32, sinty.PortalProblem>) void capture(generation) {
+            portalOpened(generation, $opened)
+        })
+    })
+}
+
+fn failCamera(generation u32, $problem CameraProblem) void {
+    const failed = camera.Edit(fn(&state cameraRecord) Option<fn(CameraProblem) void> capture(generation) {
+        if state.generation != generation return .None
+        replace state.failed with .None
+    }) else { return }
+    failed(problem)
+}
+
+fn portalOpened(generation u32, $opened Result<i32, sinty.PortalProblem>) void {
+    const descriptor = opened else problem {
+        if !currentGeneration(generation) return
+        match problem {
+            Cancelled: failCamera(generation, .Cancelled)
+            Denied: failCamera(generation, .Message(Tr("Access was denied.")))
+            Refused: failCamera(generation, .Message(Tr("Camera access denied. Allow it in privacy settings.")))
+            _: startLocal(generation, true)
+        }
+        return
+    }
+    if !currentGeneration(generation) {
+        sinty.ClosePortalDescriptor(descriptor)
+        return
+    }
+    camera.Edit(fn(&state cameraRecord) void capture(descriptor) {
+        state.descriptor = descriptor
+        state.source = Tr("Camera")
+    })
+    const source = media.NewElement("pipewiresrc") else {
+        failCamera(generation, .Message(missingElement("pipewiresrc")))
+        return
+    }
+    discard source.SetWhole("fd", i64.From(descriptor))
+    runCamera(generation, source)
+}
+
+fn missingElement(factory String) String { i18n.Fill1(Tr("The %s component of GStreamer is missing."), factory) }
+
+fn setSource(name String) void {
+    camera.Edit(fn(&state cameraRecord) void capture(name) { state.source = text.Copy(name) })
+}
+
+fn localSource() Option<media.Element> {
+    var monitor = media.NewDeviceMonitor()
+    monitor.AddFilter("Video/Source", "video/x-raw")
+    if monitor.Start() {
+        var found Option<media.Element> = .None
+        monitor.Devices().Each(fn(index i32, device media.MediaDevice) void capture(&found) {
+            discard index
+            if found.IsSome() return
+            const made = device.CreateElement("") else { return }
+            setSource(device.Name())
+            found = .Some($made)
+        })
+        monitor.Stop()
+        if found.IsSome() return $found
+    }
+    if !sinty.FileExists("/dev/video0") return .None
+    const made = media.NewElement("v4l2src") else { return .None }
+    setSource(Tr("Camera"))
+    .Some($made)
+}
+
+fn startLocal(generation u32, tried bool) void {
+    const source = localSource() else {
+        failCamera(generation, .Message(if tried { Tr("Couldn't open the camera.") } else {
+            Tr("No camera found. Check that it is connected, on, and not in use by another app.")
+        }))
+        return
+    }
+    runCamera(generation, source)
+}
+
+struct cameraParts {
+    chain media.Element
+    sink media.Element
+}
+
+fn element(factory String) Result<media.Element, String> {
+    const made = media.NewElement(factory) else { return .Err(missingElement(factory)) }
+    .Ok($made)
+}
+
+fn buildPipeline(source media.Element) Result<cameraParts, String> {
+    const chain = media.NewPipeline("qrcodes-camera") else { return .Err(Tr("Couldn't set up the camera stream.")) }
+    const convert = element("videoconvert") else problem { return .Err(problem) }
+    const scale = element("videoscale") else problem { return .Err(problem) }
+    const filter = element("capsfilter") else problem { return .Err(problem) }
+    discard filter.Set("caps", "video/x-raw,format=RGBA")
+    const sink = element("appsink") else problem { return .Err(problem) }
+    discard sink.SetWhole("max-buffers", 1)
+    discard sink.SetFlag("drop", true)
+    discard sink.SetFlag("sync", false)
+    discard chain.Add(source)
+    discard chain.Add(convert)
+    discard chain.Add(scale)
+    discard chain.Add(filter)
+    discard chain.Add(sink)
+    if !source.Link(convert) || !convert.Link(scale) || !scale.Link(filter) || !filter.Link(sink) {
+        return .Err(Tr("Couldn't set up the camera stream."))
+    }
+    .Ok(cameraParts { chain = $chain sink = $sink })
+}
+
+fn runCamera(generation u32, source media.Element) void {
+    const parts = buildPipeline(source) else problem {
+        failCamera(generation, .Message(problem))
+        return
+    }
+    const cameraParts { chain sink } = parts
+    const frames = media.WatchFrames(sink, fn(sample media.Sample) void capture(generation) { onSample(generation, sample) })
+    const messages = match chain.Bus() {
+        Some(bus): Option<media.BusWatch>.Some(media.WatchBus($bus, fn(message media.Message) void capture(generation) {
+            onMessage(generation, message)
+        }))
+        None: Option<media.BusWatch>.None
+    }
+    const player = chain.Share()
+    var pending Option<cameraRun> = .Some(cameraRun { chain = $chain frames = $frames messages = $messages })
+    camera.Edit(fn(&state cameraRecord) void capture(&pending) {
+        state.run = replace pending with .None
+        state.running = true
+        state.lastDecode = 0
+    })
+    if player.SetState(.Playing) return
+    StopCamera()
+    failCamera(generation, .Message(Tr("Couldn't start the camera.")))
+}
+
+fn onMessage(generation u32, message media.Message) void {
+    match message.Kind() {
+        Error: {
+            const handler = camera.Edit(fn(&state cameraRecord) Option<fn(CameraEvent) void> capture(generation) {
+                if state.generation != generation return .None
+                replace state.handler with .None
+            }) else { return }
+            const problem = message.Problem()
+            const reason = text.Copy(problem.Text)
+            StopCamera()
+            handler(.Failed(reason))
+        }
+        _: {}
+    }
+}
+
+fn claimDecode(generation u32) bool {
+    const now = gio.GetMonotonicTime()
+    camera.Edit(fn(&state cameraRecord) bool capture(generation, now) {
+        if state.generation != generation || !state.running || state.decoding return false
+        if now - state.lastDecode < decodeInterval() return false
+        state.decoding = true
+        state.lastDecode = now
+        true
+    })
+}
+
+fn onSample(generation u32, sample media.Sample) void {
+    if !currentGeneration(generation) return
+    const paintable = camera.With(fn(state cameraRecord) Option<sit.LivePaintable> { state.paintable }) else { return }
+    if media.ShowSample(sample, paintable) { tellCamera(generation, .Frame) }
+    if !claimDecode(generation) return
+    const picture = sample.Picture() else {
+        endDecode(generation)
+        return
+    }
+    const pixels = sample.Data()
+    const width = picture.Width
+    const height = picture.Height
+    discard sinty.RunWithResult<col.Vec<Decoded>>(fn() col.Vec<Decoded> capture($pixels, width, height) {
+        const size = pixels.Len() else { return col.NewVec<Decoded>() }
+        const rows = u64.From(height) else { return col.NewVec<Decoded>() }
+        if rows == 0 return col.NewVec<Decoded>()
+        DecodeFrame(pixels, width, height, size / rows)
+    }, fn(codes col.Vec<Decoded>) void capture(generation) {
+        endDecode(generation)
+        if codes.Len() > 0 { tellCamera(generation, .Decoded(col.CloneVec<Decoded>(codes))) }
+    })
+}
+
+fn endDecode(generation u32) void {
+    camera.Edit(fn(&state cameraRecord) void capture(generation) {
+        if state.generation == generation { state.decoding = false }
+    })
+}

@@ -1,0 +1,138 @@
+package main
+
+import sinty.collections as col
+import std.text
+import texts
+
+/// The kinds of code the application reads and makes.
+enum CodeFormat {
+    QR
+    EAN13
+    EAN8
+    UPCA
+    CODE128
+}
+
+methods CodeFormat {
+    fn Id(self) String {
+        match self {
+            EAN13: "ean13"
+            EAN8: "ean8"
+            UPCA: "upca"
+            CODE128: "code128"
+            QR: "qr"
+        }
+    }
+
+    fn Label(self) String {
+        match self {
+            EAN13: Tr("EAN-13")
+            EAN8: Tr("EAN-8")
+            UPCA: Tr("UPC-A")
+            CODE128: Tr("Code 128")
+            QR: Tr("QR Code")
+        }
+    }
+
+    fn IsProduct(self) bool { self.Digits() > 0 }
+
+    fn IsLinear(self) bool {
+        match self {
+            QR: false
+            _: true
+        }
+    }
+
+    /// The length of the number, check digit included, or zero for the formats that hold text.
+    fn Digits(self) i32 {
+        match self {
+            EAN13: 13
+            EAN8: 8
+            UPCA: 12
+            _: 0
+        }
+    }
+}
+
+fn FormatFromId(id String) CodeFormat {
+    if id == "ean13" return .EAN13
+    if id == "ean8" return .EAN8
+    if id == "upca" return .UPCA
+    if id == "code128" return .CODE128
+    .QR
+}
+
+fn Barcodes() [4]CodeFormat { [CodeFormat.EAN13, CodeFormat.EAN8, CodeFormat.UPCA, CodeFormat.CODE128] }
+
+/// A code read from an image.
+struct Decoded implements col.Cloner<Decoded> {
+    Format CodeFormat
+    Text String
+
+    fn Clone(self) Decoded { Decoded { Format = self.Format Text = text.Copy(self.Text) } }
+}
+
+fn NewDecoded(kind CodeFormat, value String) Decoded { Decoded { Format = kind Text = text.Copy(value) } }
+
+/// The digit at a byte of a text of digits.
+fn DigitAt(value String, index i32) i32 {
+    const at = u64.From(index) else { return 0 }
+    const code = i32.From(texts.ByteAt(value, at)) else { return 0 }
+    code - 48
+}
+
+/// The length of a text in bytes.
+fn SizeOf(value String) i32 {
+    const size = i32.From(text.ByteLen(value)) else { return 2147483647 }
+    size
+}
+
+/// A piece of a text, by byte position and length.
+fn Piece(value String, start i32, length i32) String {
+    const from = u64.From(start) else { return "" }
+    const count = u64.From(length) else { return "" }
+    texts.Slice(value, from, from + count)
+}
+
+/// What follows a byte position.
+fn After(value String, start i32) String { Piece(value, start, SizeOf(value) - start) }
+
+/// The byte position of a text inside another, or -1.
+fn IndexOf(value String, wanted String) i32 {
+    const at = text.Find(value, wanted) else { return -1 }
+    const place = i32.From(at) else { return -1 }
+    place
+}
+
+fn GtinAllDigits(value String) bool {
+    if value == "" return false
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const code = texts.ByteAt(value, index)
+        if code < 48 || code > 57 return false
+        index += 1
+    }
+    true
+}
+
+fn GtinCheckDigit(payload String) i32 {
+    var sum = 0
+    var weight = 3
+    var index = SizeOf(payload) - 1
+    while index >= 0 {
+        sum += DigitAt(payload, index) * weight
+        weight = if weight == 3 { 1 } else { 3 }
+        index -= 1
+    }
+    (10 - sum % 10) % 10
+}
+
+fn GtinValid(code String) bool {
+    const size = SizeOf(code)
+    if size < 2 || !GtinAllDigits(code) return false
+    GtinCheckDigit(Piece(code, 0, size - 1)) == DigitAt(code, size - 1)
+}
+
+fn GtinIsIsbn(code String) bool {
+    SizeOf(code) == 13 && (text.StartsWith(code, "978") || text.StartsWith(code, "979"))
+}

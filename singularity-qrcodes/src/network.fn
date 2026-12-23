@@ -1,0 +1,156 @@
+package main
+
+import sinty
+import sinty.i18n
+import sinty.network
+import sinty.qr
+import sit.gio
+import std.bytes
+import std.text
+import texts
+
+/// Tells whether a WEP password is a key rather than a passphrase.
+fn WepIsKey(password String) bool {
+    const size = SizeOf(password)
+    if size == 5 || size == 13 return true
+    if size != 10 && size != 26 return false
+    var index u64 = 0
+    while index < text.ByteLen(password) {
+        if !text.Contains("0123456789abcdefABCDEF", texts.Slice(password, index, index + 1)) return false
+        index += 1
+    }
+    true
+}
+
+/// The connection NetworkManager gets for a network.
+fn NetworkSettings(info WifiInfo, uuid String) sinty.Variant {
+    var connection = sinty.NewVariantBuilder("a{sv}")
+    connection.AddEntry("id", sinty.VariantText(info.Ssid))
+    connection.AddEntry("type", sinty.VariantText("802-11-wireless"))
+    connection.AddEntry("uuid", sinty.VariantText(uuid))
+    var wireless = sinty.NewVariantBuilder("a{sv}")
+    wireless.AddEntry("ssid", sinty.VariantByteString(bytes.FromText(info.Ssid)))
+    wireless.AddEntry("mode", sinty.VariantText("infrastructure"))
+    if info.Hidden { wireless.AddEntry("hidden", sinty.VariantBool(true)) }
+    var all = sinty.NewVariantBuilder("a{sa{sv}}")
+    all.AddPlainEntry("connection", connection.End())
+    all.AddPlainEntry("802-11-wireless", wireless.End())
+    const kind = qr.NormalizeWifiSecurity(info.Security)
+    if kind == "nopass" return all.End()
+    var security = sinty.NewVariantBuilder("a{sv}")
+    if kind == "WEP" {
+        security.AddEntry("key-mgmt", sinty.VariantText("none"))
+        security.AddEntry("wep-key0", sinty.VariantText(info.Password))
+        security.AddEntry("wep-key-type", sinty.VariantUint32(if WepIsKey(info.Password) { 1 } else { 2 }))
+    } else {
+        security.AddEntry("key-mgmt", sinty.VariantText(if kind == "SAE" { "sae" } else { "wpa-psk" }))
+        security.AddEntry("psk", sinty.VariantText(info.Password))
+    }
+    all.AddPlainEntry("802-11-wireless-security", security.End())
+    all.End()
+}
+
+fn networkFailure(message String) String {
+    const name = sinty.RemoteErrorName(message) else { "" }
+    if text.EndsWith(name, ".ServiceUnknown") || text.EndsWith(name, ".NameHasNoOwner") {
+        return Tr("NetworkManager is not running, so QR Codes cannot join networks. Enter the password in your network settings instead.")
+    }
+    if text.EndsWith(name, ".AccessDenied") || text.Contains(message, "PermissionDenied") {
+        return Tr("Not authorized to add network connections.")
+    }
+    sinty.StripRemoteError(message)
+}
+
+fn wifiDevice(bus sinty.Bus) Result<String, String> {
+    const manager = "org.freedesktop.NetworkManager"
+    const listed = bus.CallSync(manager, "/org/freedesktop/NetworkManager", manager, "GetDevices", sinty.VariantTuple0(), 5000) else problem {
+        return .Err(networkFailure(problem))
+    }
+    const paths = listed.At(0)
+    var index = 0
+    while index < paths.Len() {
+        const path = paths.At(index).Text()
+        index += 1
+        const reply = bus.CallSync(manager, path, "org.freedesktop.DBus.Properties", "Get",
+            sinty.VariantTuple2(sinty.VariantText("org.freedesktop.NetworkManager.Device"), sinty.VariantText("DeviceType")), 5000) else { continue }
+        const kind = reply.At(0).Unboxed()
+        if kind.Is("u") && kind.Uint32() == 2 return .Ok(path)
+    }
+    .Err(Tr("This computer has no Wi-Fi adapter."))
+}
+
+fn joinNetwork(info WifiInfo) String {
+    const bus = sinty.SystemBus() else {
+        return Tr("NetworkManager is not running, so QR Codes cannot join networks. Enter the password in your network settings instead.")
+    }
+    const device = wifiDevice(bus) else problem { return problem }
+    const settings = NetworkSettings(info, gio.UuidStringRandom())
+    const manager = "org.freedesktop.NetworkManager"
+    match bus.CallSyncWith(manager, "/org/freedesktop/NetworkManager", manager, "AddAndActivateConnection",
+        sinty.VariantTuple3(settings, sinty.VariantObjectPath(device), sinty.VariantObjectPath("/")), 2, 30000) {
+        Ok(_): ""
+        Err(problem): networkFailure(problem)
+    }
+}
+
+/// Joins a Wi-Fi network; the handler gets an empty text, or why it failed.
+fn ConnectWifi(info WifiInfo, $done fn(String) void) void {
+    const wanted = info.Copy()
+    discard sinty.RunWithResult<String>(fn() String capture($wanted) { joinNetwork(wanted) }, $done)
+}
+
+/// A Wi-Fi network read from the settings of the computer, and why its password is missing if it is.
+struct SharedWifi {
+    Info WifiInfo
+    SecretProblem String
+}
+
+fn sharedWifi(found network.WifiCredentials) SharedWifi {
+    SharedWifi {
+        Info = WifiInfo {
+            Ssid = text.Copy(found.Ssid)
+            Security = text.Copy(found.Security)
+            Password = text.Copy(found.Password)
+            Hidden = found.Hidden
+        }
+        SecretProblem = match found.SecretProblem {
+            None: ""
+            Cancelled: Tr("The password request was cancelled.")
+            NotSaved: i18n.Fill1(Tr("The password of %s is not saved on this computer."), found.Ssid)
+            Denied: i18n.Fill1(Tr("Not authorized to see the password of %s."), found.Ssid)
+            Failed: text.Copy(found.SecretDetail)
+        }
+    }
+}
+
+fn credentialsFailure(failure network.WifiCredentialsFailure, unavailable String) String {
+    match failure.Kind {
+        Unavailable: text.Copy(unavailable)
+        NotConnected: Tr("Not connected to Wi-Fi.")
+        NotWireless: Tr("The active connection is not a Wi-Fi network.")
+        NotSaved: i18n.Fill1(Tr("%s is not saved on this computer."), failure.Detail)
+        Nameless: Tr("The network has no name.")
+        Enterprise: i18n.Fill1(Tr("%s uses a company sign-in, which cannot be shared as a code."), failure.Detail)
+        Denied: Tr("Not authorized to add network connections.")
+        Failed: text.Copy(failure.Detail)
+    }
+}
+
+/// Reads the network in use, or the saved one with a name when the name is not empty.
+fn ReadWifi(ssid String, $done fn(Result<SharedWifi, String>) void) void {
+    const wanted = text.Copy(ssid)
+    discard sinty.RunWithResult<Result<SharedWifi, String>>(fn() Result<SharedWifi, String> capture($wanted) {
+        if wanted == "" {
+            return match network.ReadCurrentWifiCredentials() {
+                Ok(found): .Ok(sharedWifi(found))
+                Err(failure): .Err(credentialsFailure(failure,
+                    Tr("NetworkManager is not running, so QR Codes cannot read the current Wi-Fi network.")))
+            }
+        }
+        match network.ReadSavedWifiCredentials(wanted) {
+            Ok(found): .Ok(sharedWifi(found))
+            Err(failure): .Err(credentialsFailure(failure,
+                Tr("NetworkManager is not running, so QR Codes cannot read the saved Wi-Fi networks.")))
+        }
+    }, $done)
+}

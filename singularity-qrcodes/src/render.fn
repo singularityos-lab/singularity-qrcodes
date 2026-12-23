@@ -1,0 +1,175 @@
+package main
+
+import sinty.numeric as num
+import sinty.qr
+import sit
+import sit.gio as gio
+import std.bytes
+import std.format
+
+import std.text
+
+fn BarMargin() i32 { 6 }
+
+fn textBand() i32 { 12 }
+
+fn guardExtra() i32 { 6 }
+
+fn labelSize() i32 { 9 }
+
+fn textBaseline() i32 { 10 }
+
+fn atLeast(value i32, floor i32) i32 {
+    if value < floor return floor
+    value
+}
+
+/// The module size that fills a width in pixels.
+fn ModuleForSize(code qr.Code, target i32) i32 { atLeast(target / (code.Size + qr.Quiet() * 2), 1) }
+
+fn savePng(surface sit.ImageSurface, path String) Result<void, String> {
+    const data = pngOf(surface) else { return .Err(Tr("Couldn't create the image.")) }
+    gio.FileSetContentsFull(path, data, gio.FileSetContentsFlagsConsistent(), 438) else { return .Err(Tr("Couldn't save the image.")) }
+    .Ok
+}
+
+fn pngOf(surface sit.ImageSurface) Option<own bytes.Bytes> {
+    const data = surface.Texture().SaveToPngBytes() else { return .None }
+    .Some($data)
+}
+
+/// Saves a QR code as a PNG file.
+fn SavePng(code qr.Code, module i32, path String) Result<void, String> { savePng(qr.ToSurface(code, module), path) }
+
+/// The PNG data of a QR code.
+fn PngBytes(code qr.Code, module i32) Option<own bytes.Bytes> { pngOf(qr.ToSurface(code, module)) }
+
+fn svgStart(width i32, height i32, module i32, hint String) String {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"" +
+        format.I32(width * module) + "\" height=\"" + format.I32(height * module) + "\" viewBox=\"0 0 " + format.I32(width) + " " +
+        format.I32(height) + "\"" + hint + ">\n<rect width=\"" + format.I32(width) + "\" height=\"" + format.I32(height) +
+        "\" fill=\"#ffffff\"/>\n"
+}
+
+fn svgBar(x i32, y i32, width i32, height i32) String {
+    "M" + format.I32(x) + " " + format.I32(y) + "h" + format.I32(width) + "v" + format.I32(height) + "h-" + format.I32(width) + "z"
+}
+
+/// The SVG drawing of a QR code.
+fn Svg(code qr.Code, module i32) String {
+    const quiet = qr.Quiet()
+    const side = code.Size + quiet * 2
+    var out = text.NewBuilder()
+    discard out.Write(svgStart(side, side, module, " shape-rendering=\"crispEdges\""))
+    discard out.Write("<path fill=\"#000000\" d=\"")
+    var y = 0
+    while y < code.Size {
+        var x = 0
+        while x < code.Size {
+            if !code.Module(x, y) {
+                x += 1
+                continue
+            }
+            const start = x
+            while x < code.Size && code.Module(x, y) { x += 1 }
+            discard out.Write(svgBar(start + quiet, y + quiet, x - start, 1))
+        }
+        y += 1
+    }
+    discard out.Write("\"/>\n</svg>\n")
+    out.Finish() else { "" }
+}
+
+/// The height of a barcode in modules, with its margins and text.
+fn BarcodeHeight(barcode Barcode) i32 { BarMargin() * 2 + barcode.BarHeight + textBand() }
+
+/// Draws a barcode with its quiet zones and text, black on white.
+fn DrawBarcode(canvas sit.Canvas, barcode Barcode, x f64, y f64, module f64) void {
+    canvas.Save()
+    canvas.SetSourceRgb(1.0, 1.0, 1.0)
+    canvas.Rectangle(x, y, f64.From(barcode.TotalWidth()) * module, f64.From(BarcodeHeight(barcode)) * module)
+    canvas.Fill()
+    canvas.SetSourceRgb(0.0, 0.0, 0.0)
+    if module == num.Floor(module) { canvas.SetAntialias(.None) }
+    const left = x + f64.From(barcode.QuietLeft) * module
+    const top = y + f64.From(BarMargin()) * module
+    var at = 0
+    while at < barcode.Width() {
+        if !barcode.Bar(at) {
+            at += 1
+            continue
+        }
+        const end = barcode.BarEnd(at)
+        const height = barcode.BarHeight + if barcode.IsGuard(at) { guardExtra() } else { 0 }
+        canvas.Rectangle(left + f64.From(at) * module, top, f64.From(end - at) * module, f64.From(height) * module)
+        at = end
+    }
+    canvas.Fill()
+    canvas.SetAntialias(.Default)
+    const baseline = top + f64.From(barcode.BarHeight + textBaseline()) * module
+    barcode.Runs.Each(fn(index i32, run TextRun) void capture(canvas, left, baseline, module) {
+        discard index
+        if run.Text == "" return
+        const center = left + f64.From(run.Start + run.End) / 2.0 * module
+        drawLabel(canvas, run.Text, center, baseline, f64.From(labelSize()) * module)
+    })
+    canvas.Restore()
+}
+
+fn drawLabel(canvas sit.Canvas, value String, center f64, baseline f64, size f64) void {
+    var font = sit.NewFontDescription()
+    font.SetFamily("monospace")
+    font.SetAbsoluteSize(size * 1024.0)
+    var layout = sit.CreateLayout(canvas)
+    layout.SetFontDescription(font)
+    layout.SetText(value)
+    const extent = layout.PixelSize()
+    canvas.MoveTo(center - f64.From(extent.Width) / 2.0, baseline - f64.From(layout.GetBaseline()) / 1024.0)
+    sit.ShowLayout(canvas, &layout)
+}
+
+fn BarcodeSurface(barcode Barcode, module i32) own sit.ImageSurface {
+    const surface = sit.NewImageSurface(barcode.TotalWidth() * module, BarcodeHeight(barcode) * module)
+    const canvas = sit.NewCanvas(surface)
+    DrawBarcode(canvas, barcode, 0.0, 0.0, f64.From(module))
+    surface.Flush()
+    surface
+}
+
+fn BarcodeModuleForWidth(barcode Barcode, target i32) i32 { atLeast(target / barcode.TotalWidth(), 1) }
+
+/// Saves a barcode as a PNG file.
+fn SaveBarcodePng(barcode Barcode, module i32, path String) Result<void, String> { savePng(BarcodeSurface(barcode, module), path) }
+
+/// The PNG data of a barcode.
+fn BarcodePngBytes(barcode Barcode, module i32) Option<own bytes.Bytes> { pngOf(BarcodeSurface(barcode, module)) }
+
+/// The SVG drawing of a barcode.
+fn BarcodeSvg(barcode Barcode, module i32) String {
+    var out = text.NewBuilder()
+    discard out.Write(svgStart(barcode.TotalWidth(), BarcodeHeight(barcode), module, ""))
+    discard out.Write("<path fill=\"#000000\" shape-rendering=\"crispEdges\" d=\"")
+    var at = 0
+    while at < barcode.Width() {
+        if !barcode.Bar(at) {
+            at += 1
+            continue
+        }
+        const end = barcode.BarEnd(at)
+        const height = barcode.BarHeight + if barcode.IsGuard(at) { guardExtra() } else { 0 }
+        discard out.Write(svgBar(at + barcode.QuietLeft, BarMargin(), end - at, height))
+        at = end
+    }
+    discard out.Write("\"/>\n")
+    const baseline = format.I32(BarMargin() + barcode.BarHeight + textBaseline())
+    const quiet = f64.From(barcode.QuietLeft)
+    barcode.Runs.Each(fn(index i32, run TextRun) void capture(&out, baseline, quiet) {
+        discard index
+        if run.Text == "" return
+        const center = gio.StrdupPrintf("%.1f", [gio.PrintfF(quiet + f64.From(run.Start + run.End) / 2.0)])
+        discard out.Write("<text x=\"" + center + "\" y=\"" + baseline + "\" font-family=\"monospace\" font-size=\"" +
+            format.I32(labelSize()) + "\" text-anchor=\"middle\" fill=\"#000000\">" + gio.MarkupEscapeText(run.Text) + "</text>\n")
+    })
+    discard out.Write("</svg>\n")
+    out.Finish() else { "" }
+}

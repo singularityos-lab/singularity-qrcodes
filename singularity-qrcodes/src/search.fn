@@ -1,0 +1,110 @@
+package main
+
+import sinty
+import sinty.i18n
+import sinty.qr
+import sit
+import sit.gio
+import std.format
+import std.path
+import std.text
+import texts
+
+/// The text to encode in a search such as "qr hello", or empty.
+fn SearchText(terms texts.List) String {
+    if terms.Len() < 2 || gio.Utf8Strdown(terms.At(0)) != "qr" return ""
+    var words = texts.NewList()
+    var at = 1
+    while at < terms.Len() {
+        words.Append(terms.At(at))
+        at += 1
+    }
+    texts.TrimSpace(texts.Join(words, " "))
+}
+
+/// Answers one call of the desktop search.
+fn AnswerSearch(host sinty.AppHost, call sinty.SearchCall) void {
+    const method = text.Copy(call.Method)
+    if method == "GetInitialResultSet" || method == "GetSubsearchResultSet" {
+        var found = texts.NewList()
+        const value = SearchText(call.Terms)
+        if value != "" { found.Append(text.Copy(value)) }
+        sinty.ReplySearchResults(call, found)
+        return
+    }
+    if method == "GetResultMetas" {
+        replyMetas(call)
+        return
+    }
+    if method == "LaunchSearch" {
+        const value = SearchText(call.Terms)
+        const window = ShowWindow(host)
+        if value != "" { CreateFromText(window, value) }
+        sinty.ReplySearchDone(call)
+        return
+    }
+    if method == "ActivateAction" {
+        if call.Action == "save" { saveFound(host, call.Id) }
+        sinty.ReplySearchDone(call)
+        return
+    }
+    if method == "ActivateResult" { CreateFromText(ShowWindow(host), call.Id) }
+    sinty.ReplySearchDone(call)
+}
+
+fn largest(first i32, second i32) i32 {
+    if first > second return first
+    second
+}
+
+fn replyMetas(call sinty.SearchCall) void {
+    var metas = sinty.NewSearchMetas()
+    var index = 0
+    while index < call.Ids.Len() {
+        const id = call.Ids.At(index)
+        index += 1
+        const code = qr.EncodeText(id, .Medium, -1) else { continue }
+        const size = format.I32(code.Size)
+        var details = sinty.NewSearchMetaDetails()
+        match PngBytes(code, largest(4, ModuleForSize(code, 160))) {
+            Some(data): { details.PreviewIcon = .Some(.Bytes($data)) }
+            None: {}
+        }
+        details.PreviewLarge = true
+        var actions = sinty.NewSearchActions()
+        actions.Add("save", Tr("Save Image"), "document-save-symbolic")
+        metas.AddDetailed(
+            sinty.SearchMeta {
+                Id = id
+                Name = text.Copy(id)
+                Description = i18n.Fill2(Tr("QR code, %d × %d modules"), size, size)
+                Icon = "dev.sinty.qrcodes"
+                Score = 0.0
+            },
+            $details,
+            &actions
+        )
+    }
+    sinty.ReplySearchMetas(call, &metas)
+}
+
+fn saveFound(host sinty.AppHost, value String) void {
+    const code = qr.EncodeText(value, .Medium, -1) else { return }
+    const folder = PicturesFolder()
+    discard sinty.MakeFolder(folder)
+    var file = gio.BuildFilename(folder, Tr("QR Code.png"))
+    var number = 2
+    while sinty.FileExists(file) {
+        file = gio.BuildFilename(folder, i18n.Fill1(Tr("QR Code %d.png"), format.I32(number)))
+        number += 1
+    }
+    SavePng(code, largest(8, ModuleForSize(code, 768)), file) else problem {
+        sit.Warning("", "qrcodes: " + problem)
+        return
+    }
+    var note = sinty.NewAppNotification(Tr("QR Code Saved"))
+    note.Body = path.FileName(file)
+    note.Icon = "dev.sinty.qrcodes"
+    note.SetDefaultAction("app.show-file", .Some(sinty.VariantText(file)))
+    host.Application.SendNotification("search-save", note)
+}

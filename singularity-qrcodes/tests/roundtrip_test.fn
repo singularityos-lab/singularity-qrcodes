@@ -1,0 +1,245 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.qr
+import sit
+import sit.gio
+import std.bytes
+import std.format
+import std.text
+import texts
+
+fn square(value String, level qr.Level, mask i32) qr.Code {
+    const code = qr.EncodeText(value, level, mask) else problem { panic(qr.DescribeError(problem)) }
+    code
+}
+
+fn onlyText(found col.Vec<Decoded>, kind CodeFormat) String {
+    if found.Len() != 1 return "(" + format.I32(found.Len()) + " codes)"
+    const code = col.At<Decoded>(found, 0)
+    if code.Format.Id() != kind.Id() return "read as " + code.Format.Id()
+    text.Copy(code.Text)
+}
+
+fn decoded(code qr.Code) String {
+    const module = if code.Version > 20 { 3 } else { 4 }
+    onlyText(DecodeTexture(qr.ToSurface(code, module).Texture()), .QR)
+}
+
+fn textOf(count i32, seed i32) String {
+    const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;/?=&-_"
+    var out = ""
+    var at = 0
+    while at < count {
+        out = out + Piece(alphabet, (at * 7 + seed * 13) % SizeOf(alphabet), 1)
+        at += 1
+    }
+    out
+}
+
+fn fromPicture($data Option<own bytes.Bytes>) col.Vec<Decoded> {
+    const picture = data else { return col.NewVec<Decoded>() }
+    DecodePictureData(picture) else { return col.NewVec<Decoded>() }
+}
+
+fn readsAs(kind CodeFormat, value String, read CodeFormat, wanted String) bool {
+    const bar = made(kind, value)
+    var same = true
+    for module in [2, 3] {
+        if onlyText(fromPicture(BarcodePngBytes(bar, module)), read) != wanted { same = false }
+    }
+    same
+}
+
+fn reads(kind CodeFormat, value String, wanted String) bool { readsAs(kind, value, kind, wanted) }
+
+fn svgBars(svg String) i32 {
+    const parts = texts.Split(texts.Replace(svg, "v1", "|"), 124)
+    var drawn = 0
+    var at = 0
+    while at < parts.Len() - 1 {
+        const part = parts.At(at)
+        var start = SizeOf(part)
+        while start > 0 && Piece(part, start - 1, 1) != "h" { start -= 1 }
+        const width = texts.ParseUnsigned(After(part, start), 10, 32) else { 0 }
+        drawn += i32.From(width) else { 0 }
+        at += 1
+    }
+    drawn
+}
+
+test "render svg" {
+    const code = square("HELLO WORLD", .Low, 4)
+    const svg = Svg(code, 8)
+    expect(text.Contains(svg, "viewBox=\"0 0 29 29\""))
+    expect(text.EndsWith(svg, "</svg>\n"))
+    var dark = 0
+    var y = 0
+    while y < code.Size {
+        var x = 0
+        while x < code.Size {
+            if code.Module(x, y) { dark += 1 }
+            x += 1
+        }
+        y += 1
+    }
+    expect(svgBars(svg) == dark)
+}
+
+test "every version and level reads back" {
+    if !ScanAvailable() return
+    for level in [qr.Level.Low, qr.Level.Medium, qr.Level.Quartile, qr.Level.High] {
+        var version = 1
+        while version <= 40 {
+            const value = textOf(qr.MaxBytes(version, level), version)
+            const code = square(value, level, -1)
+            expect(code.Version == version)
+            expect(decoded(code) == value)
+            version += 1
+        }
+    }
+}
+
+test "every mask reads back" {
+    if !ScanAvailable() return
+    var mask = 0
+    while mask < 8 {
+        const value = "https://example.org/mask/" + format.I32(mask)
+        const code = square(value, .Quartile, mask)
+        expect(code.Mask == mask)
+        expect(decoded(code) == value)
+        mask += 1
+    }
+}
+
+test "accents and payloads read back" {
+    if !ScanAvailable() return
+    const network = wifi("Caffè; \"Wi,Fi\": \\ ☕", "WPA", "p;a:s,s\\", false)
+    const payload = PayloadWifi(network)
+    for value in ["Caffè ☕ Ünïcödé 日本語", payload, "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEND:VCARD"] {
+        expect(decoded(square(value, .Medium, -1)) == value)
+    }
+    const read = wifiOf(ParseContent(decoded(square(payload, .High, -1))))
+    expect(read.Ssid == network.Ssid)
+    expect(read.Password == network.Password)
+}
+
+test "png files and bytes read back" {
+    if !ScanAvailable() return
+    const secret = "otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP"
+    const folder = historyFolder()
+    const file = folder + "/roundtrip.png"
+    SavePng(square(secret, .Medium, -1), 6, file) else problem { panic(problem) }
+    const found = DecodeFile(file) else { panic("unreadable") }
+    expect(onlyText(found, .QR) == secret)
+    SaveBarcodePng(made(.EAN13, "4006381333931"), 3, file) else problem { panic(problem) }
+    const bar = DecodeFile(file) else { panic("unreadable") }
+    expect(onlyText(bar, .EAN13) == "4006381333931")
+    finish(folder, file)
+    expect(onlyText(fromPicture(PngBytes(square("geo:45.4642,9.19", .Low, -1), 5)), .QR) == "geo:45.4642,9.19")
+}
+
+test "svg files read back" {
+    if !ScanAvailable() return
+    const folder = historyFolder()
+    const file = folder + "/roundtrip.svg"
+    writeFile(file, Svg(square("https://singularity.example/svg", .High, -1), 6))
+    const found = DecodeFile(file) else { panic("unreadable") }
+    expect(onlyText(found, .QR) == "https://singularity.example/svg")
+    writeFile(file, BarcodeSvg(made(.CODE128, "SVG-128 ok"), 3))
+    const bar = DecodeFile(file) else { panic("unreadable") }
+    expect(onlyText(bar, .CODE128) == "SVG-128 ok")
+    finish(folder, file)
+}
+
+test "ean and upc read back" {
+    if !ScanAvailable() return
+    expect(reads(.EAN13, "4006381333931", "4006381333931"))
+    expect(reads(.EAN13, "590123412345", "5901234123457"))
+    expect(reads(.EAN13, "9780306406157", "9780306406157"))
+    expect(reads(.EAN8, "96385074", "96385074"))
+    expect(reads(.EAN8, "5512345", "55123457"))
+    expect(reads(.UPCA, "036000291452", "036000291452"))
+    expect(reads(.UPCA, "72527273070", "725272730706"))
+    var first = 0
+    while first <= 9 {
+        const digits = format.I32(123456789 + first * 7919)
+        const payload = format.I32(first) + repeated("0", 11 - SizeOf(digits)) + digits
+        const full = payload + format.I32(GtinCheckDigit(payload))
+        if first == 0 { expect(readsAs(.EAN13, payload, .UPCA, After(full, 1))) } else { expect(reads(.EAN13, payload, full)) }
+        first += 1
+    }
+}
+
+test "code128 reads back" {
+    if !ScanAvailable() return
+    var printable = ""
+    var code u64 = 32
+    while code < 127 {
+        printable = printable + texts.FromCode(code)
+        code += 1
+    }
+    var at = 0
+    while at < SizeOf(printable) {
+        const part = Piece(printable, at, 40)
+        expect(reads(.CODE128, part, part))
+        at += 40
+    }
+    var pairs = ""
+    var number = 0
+    while number < 100 {
+        pairs = pairs + texts.PadLeft(format.I32(number), 2)
+        number += 2
+    }
+    const digits = texts.Replace(pairs, " ", "0")
+    const control = "LOT\t42" + texts.FromCode(1) + "end"
+    for value in [
+        Piece(digits, 0, 60), Piece(digits, 60, 40), "12", "12345", "AB123456cd", "123456x", control, "https://example.org/a?b=1"
+    ] {
+        expect(reads(.CODE128, value, value))
+    }
+}
+
+test "several codes in one picture" {
+    if !ScanAvailable() return
+    const surface = sit.NewImageSurface(900, 520)
+    const canvas = surface.Canvas()
+    canvas.SetSourceRgb(1.0, 1.0, 1.0)
+    canvas.Paint()
+    qr.Draw(square("https://example.org/one", .Medium, -1), canvas, 20.0, 20.0, 6.0)
+    qr.Draw(square("WIFI:T:WPA;S:Two;P:secret;;", .Medium, -1), canvas, 460.0, 20.0, 6.0)
+    DrawBarcode(canvas, made(.EAN13, "4006381333931"), 200.0, 300.0, 3.0)
+    surface.Flush()
+    const found = DecodeTexture(surface.Texture())
+    expect(found.Len() == 3)
+    var all = texts.NewList()
+    found.Each(fn(index i32, code Decoded) void capture(&all) {
+        discard index
+        all.Append(code.Format.Id() + " " + code.Text)
+    })
+    expect(all.Contains("qr https://example.org/one"))
+    expect(all.Contains("qr WIFI:T:WPA;S:Two;P:secret;;"))
+    expect(all.Contains("ean13 4006381333931"))
+}
+
+test "a batch of files becomes a table" {
+    if !ScanAvailable() return
+    const folder = historyFolder()
+    var groups = col.NewVec<ScanGroup>()
+    for name in ["a.png", "b.png", "c.png"] {
+        const file = folder + "/" + name
+        if name == "a.png" { SavePng(square("first", .Low, -1), 5, file) else problem { panic(problem) } }
+        if name == "b.png" { SaveBarcodePng(made(.EAN8, "96385074"), 3, file) else problem { panic(problem) } }
+        if name == "c.png" { writeFile(file, "not a picture") }
+        var group = NewScanGroup(name)
+        match DecodeFile(file) {
+            Ok(found): { group.Codes = col.CloneVec<Decoded>(found) }
+            Err(_): { group.Error = "unreadable" }
+        }
+        groups.Push($group)
+        discard sinty.RemoveFile(file)
+    }
+    discard gio.Rmdir(folder)
+    expect(CsvDocument(groups) == "File,Format,Type,Content\r\na.png,QR Code,Text,first\r\nb.png,EAN-8,Product Code,96385074\r\nc.png,,unreadable,\r\n")
+}

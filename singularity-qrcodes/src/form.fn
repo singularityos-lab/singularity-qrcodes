@@ -1,0 +1,574 @@
+package main
+
+import sinty
+import sinty.i18n
+import sinty.qr
+import sit
+import std.format
+import std.text
+import texts
+
+/// The page where a code is made, with its four forms.
+struct CreateForm {
+    choose sinty.ActionRow
+    kinds sit.Stack
+    words sit.TextView
+    ssid sinty.EntryRow
+    security sinty.SelectionRow
+    password sinty.EntryRow
+    hidden sinty.SwitchRow
+    name sinty.EntryRow
+    org sinty.EntryRow
+    phone sinty.EntryRow
+    email sinty.EntryRow
+    url sinty.EntryRow
+    address sinty.EntryRow
+    note sinty.EntryRow
+    barcodeKind sinty.SelectionRow
+    code sinty.EntryRow
+    barcodeGroup sinty.PreferencesGroup
+    options sinty.PreferencesGroup
+    correction sinty.SelectionRow
+    preview CodeView
+    previewStack sit.Stack
+    about sit.Label
+}
+
+fn securityIds() texts.List {
+    var ids = texts.NewList()
+    ids.Append("WPA")
+    ids.Append("SAE")
+    ids.Append("WEP")
+    ids.Append("nopass")
+    ids
+}
+
+fn securityLabels() texts.List {
+    var labels = texts.NewList()
+    labels.Append(Tr("WPA/WPA2"))
+    labels.Append(Tr("WPA3"))
+    labels.Append(Tr("WEP"))
+    labels.Append(Tr("None"))
+    labels
+}
+
+fn securityIndex(list texts.List, value String) i32 {
+    const at = list.Find(value)
+    if at < 0 return 0
+    at
+}
+
+fn levelOf(number i32) Option<qr.Level> {
+    if number == 0 return .Some(.Low)
+    if number == 1 return .Some(.Medium)
+    if number == 2 return .Some(.Quartile)
+    if number == 3 return .Some(.High)
+    .None
+}
+
+fn levelNumber(level qr.Level) i32 {
+    match level {
+        Low: 0
+        Medium: 1
+        Quartile: 2
+        High: 3
+    }
+}
+
+fn formLevel(window QrWindow) qr.Level {
+    var level qr.Level = .Medium
+    editState(window.app.Window, fn(&state windowState) void capture(&level) { level = state.level })
+    level
+}
+
+fn setLevel(window QrWindow, level qr.Level) void {
+    editState(window.app.Window, fn(&state windowState) void capture(level) { state.level = level })
+}
+
+fn barcodeLabels() texts.List {
+    var labels = texts.NewList()
+    for kind in Barcodes() { labels.Append(kind.Label()) }
+    labels
+}
+
+fn formBarcode(form CreateForm) CodeFormat {
+    const current = form.barcodeKind.CurrentValue()
+    for kind in Barcodes() {
+        if kind.Label() == current return kind
+    }
+    .EAN13
+}
+
+fn updateBarcodeHint(form CreateForm) void {
+    const kind = formBarcode(form)
+    const digits = kind.Digits()
+    form.barcodeGroup.SetDescription(if digits == 0 {
+        i18n.Fill1(Tr("Letters, digits and symbols, up to %d characters, for labels and shipping"), format.I32(MaxCode128()))
+    } else {
+        i18n.Fill1(Tr("%d digits for products; leave out the last one and it is worked out for you"), format.I32(digits))
+    })
+}
+
+fn scheduleUpdate(window QrWindow) void {
+    editState(window.app.Window, fn(&state windowState) void capture(window) {
+        if state.update != 0 { discard sit.RemoveSource(state.update) }
+        state.update = sit.AddTimeout(sit.PriorityDefault(), 120, fn() bool capture(window) {
+            editState(window.app.Window, fn(&state windowState) void { state.update = 0 })
+            updateCreated(window)
+            false
+        })
+    })
+}
+
+fn formWifi(form CreateForm) WifiInfo {
+    WifiInfo {
+        Ssid = form.ssid.Text()
+        Security = securityIds().At(securityIndex(securityLabels(), form.security.CurrentValue()))
+        Password = form.password.Text()
+        Hidden = form.hidden.Active()
+    }
+}
+
+fn formContact(form CreateForm) ContactInfo {
+    ContactInfo {
+        Name = form.name.Text()
+        Org = form.org.Text()
+        Phone = form.phone.Text()
+        Email = form.email.Text()
+        Url = form.url.Text()
+        Address = form.address.Text()
+        Note = form.note.Text()
+    }
+}
+
+fn formText(form CreateForm) String { sit.TextBufferText(form.words.GetBuffer()) }
+
+fn formPayload(form CreateForm) String {
+    const kind = form.kinds.GetVisibleChildName()
+    if kind == "wifi" {
+        if texts.TrimSpace(form.ssid.Text()) == "" return ""
+        return PayloadWifi(formWifi(form))
+    }
+    if kind == "contact" {
+        const contact = formContact(form)
+        if contact.IsEmpty() return ""
+        return PayloadContact(contact)
+    }
+    if kind == "barcode" return form.code.Text()
+    formText(form)
+}
+
+fn setCreated(window QrWindow, $code Option<qr.Code>, $bar Option<Barcode>, value String) void {
+    editState(window.app.Window, fn(&state windowState) void capture(var $code, var $bar, value) {
+        state.created = replace code with .None
+        state.createdBar = replace bar with .None
+        state.createdText = text.Copy(value)
+    })
+}
+
+fn showPreview(form CreateForm, ready bool, about String, failed bool) void {
+    if !ready { form.preview.Clear() }
+    form.previewStack.SetVisibleChildName(if ready { "code" } else { "empty" })
+    form.about.SetLabel(about)
+    if failed { form.about.AddCssClass("error") }
+    if ready { form.about.RemoveCssClass("error") }
+}
+
+/// Makes the code of the form again and shows it.
+fn updateCreated(window QrWindow) void {
+    if !alive(window) return
+    const form = window.form
+    const payload = formPayload(form)
+    if texts.TrimSpace(payload) == "" {
+        setCreated(window, .None, .None, payload)
+        showPreview(form, false, "", false)
+        syncActions(window)
+        return
+    }
+    if form.kinds.GetVisibleChildName() == "barcode" { updateBarcode(window, payload) } else { updateSquare(window, payload) }
+    syncActions(window)
+}
+
+fn updateBarcode(window QrWindow, payload String) void {
+    const bar = EncodeBarcode(formBarcode(window.form), payload) else problem {
+        setCreated(window, .None, .None, payload)
+        showPreview(window.form, false, problem, true)
+        return
+    }
+    window.form.preview.SetBarcode(bar)
+    const width = format.I32(bar.TotalWidth())
+    const about = if bar.Format.IsProduct() {
+        i18n.Fill3(Tr("%s %s, %d modules wide"), bar.Format.Label(), bar.Text, width)
+    } else {
+        i18n.Fill3(Tr("%s, %d characters, %d modules wide"), bar.Format.Label(), format.I32(codeCount(payload)), width)
+    }
+    showPreview(window.form, true, about, false)
+    const value = text.Copy(bar.Text)
+    setCreated(window, .None, .Some($bar), value)
+}
+
+fn updateSquare(window QrWindow, payload String) void {
+    const level = formLevel(window)
+    const bytes = format.U64(text.ByteLen(payload))
+    const code = qr.EncodeText(payload, level, -1) else {
+        setCreated(window, .None, .None, payload)
+        showPreview(window.form, false, i18n.Fill2(
+            Tr("This is too long for a QR code: %d bytes, the limit at this error correction level is %d."),
+            bytes, format.I32(qr.MaxBytes(qr.MaxVersion(), level))
+        ), true)
+        return
+    }
+    window.form.preview.SetCode(code)
+    const size = format.I32(code.Size)
+    var numbers = texts.NewList()
+    numbers.Append(format.I32(code.Version))
+    numbers.Append(text.Copy(size))
+    numbers.Append(text.Copy(size))
+    numbers.Append(text.Copy(bytes))
+    const about = i18n.Fill(Tr("Version %d, %d by %d modules, %d bytes"), numbers)
+    showPreview(window.form, true, about, false)
+    setCreated(window, .Some($code), .None, payload)
+}
+
+fn setSecurity(form CreateForm, id String) void {
+    const at = securityIndex(securityIds(), id)
+    form.security.SetCurrentValue(securityLabels().At(at))
+    form.password.Row.SetVisible(at != 3)
+}
+
+/// Fills the Wi-Fi form with a network.
+fn SetFormWifi(form CreateForm, info WifiInfo) void {
+    form.ssid.SetText(info.Ssid)
+    setSecurity(form, info.Security)
+    form.password.SetText(info.Password)
+    form.hidden.SetActive(info.Hidden)
+}
+
+/// Fills the contact form with a card.
+fn SetFormContact(form CreateForm, info ContactInfo) void {
+    form.name.SetText(info.Name)
+    form.org.SetText(info.Org)
+    form.phone.SetText(info.Phone)
+    form.email.SetText(info.Email)
+    form.url.SetText(info.Url)
+    form.address.SetText(info.Address)
+    form.note.SetText(info.Note)
+}
+
+fn setFormBarcode(form CreateForm, kind CodeFormat) void {
+    if kind.IsLinear() { form.barcodeKind.SetCurrentValue(kind.Label()) }
+    updateBarcodeHint(form)
+}
+
+/// Fills the form that fits a text, and shows it.
+fn FillForm(form CreateForm, value String, kind CodeFormat) void {
+    if kind.IsLinear() {
+        form.kinds.SetVisibleChildName("barcode")
+        setFormBarcode(form, kind)
+        form.code.SetText(value)
+        return
+    }
+    const content = ParseContent(value)
+    match copyWifi(content.Wifi) {
+        Some(info): {
+            form.kinds.SetVisibleChildName("wifi")
+            SetFormWifi(form, info)
+            return
+        }
+        None: {}
+    }
+    if content.Kind.Id() == ContentKind.Contact.Id() {
+        form.kinds.SetVisibleChildName("contact")
+        SetFormContact(form, contactOf(content))
+        return
+    }
+    form.kinds.SetVisibleChildName("text")
+    form.words.GetBuffer().SetText(value, -1)
+}
+
+/// What the forms hold, for another device.
+fn SaveForm(form CreateForm, level qr.Level) sinty.Variant {
+    const wifi = formWifi(form)
+    const card = formContact(form)
+    var contact = texts.NewList()
+    contact.Append(text.Copy(card.Name))
+    contact.Append(text.Copy(card.Org))
+    contact.Append(text.Copy(card.Phone))
+    contact.Append(text.Copy(card.Email))
+    contact.Append(text.Copy(card.Url))
+    contact.Append(text.Copy(card.Address))
+    contact.Append(text.Copy(card.Note))
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.AddEntry("kind", sinty.VariantText(form.kinds.GetVisibleChildName()))
+    data.AddEntry("text", sinty.VariantText(formText(form)))
+    data.AddEntry("ssid", sinty.VariantText(wifi.Ssid))
+    data.AddEntry("security", sinty.VariantText(wifi.Security))
+    data.AddEntry("password", sinty.VariantText(wifi.Password))
+    data.AddEntry("hidden", sinty.VariantBool(wifi.Hidden))
+    data.AddEntry("contact", sinty.VariantStrings(contact))
+    data.AddEntry("format", sinty.VariantText(formBarcode(form).Id()))
+    data.AddEntry("code", sinty.VariantText(form.code.Text()))
+    data.AddEntry("correction", sinty.VariantInt32(levelNumber(level)))
+    data.End()
+}
+
+fn savedText(data sinty.Variant, key String) Option<String> {
+    const saved = data.Lookup(key) else { return .None }
+    if !saved.Is("s") return .None
+    .Some(saved.Text())
+}
+
+/// Puts back what SaveForm kept.
+fn RestoreForm(window QrWindow, data sinty.Variant) void {
+    const form = window.form
+    match savedText(data, "text") {
+        Some(value): form.words.GetBuffer().SetText(value, -1)
+        None: {}
+    }
+    match savedText(data, "ssid") {
+        Some(value): form.ssid.SetText(value)
+        None: {}
+    }
+    match savedText(data, "security") {
+        Some(value): setSecurity(form, value)
+        None: {}
+    }
+    match savedText(data, "password") {
+        Some(value): form.password.SetText(value)
+        None: {}
+    }
+    match data.Lookup("hidden") {
+        Some(saved): {
+            if saved.Is("b") { form.hidden.SetActive(saved.Bool()) }
+        }
+        None: {}
+    }
+    restoreContact(form, data)
+    match savedText(data, "format") {
+        Some(value): setFormBarcode(form, FormatFromId(value))
+        None: {}
+    }
+    match savedText(data, "code") {
+        Some(value): form.code.SetText(value)
+        None: {}
+    }
+    restoreLevel(window, data)
+    match savedText(data, "kind") {
+        Some(value): {
+            if form.kinds.GetChildByName(value).IsSome() { form.kinds.SetVisibleChildName(value) }
+        }
+        None: {}
+    }
+}
+
+fn restoreContact(form CreateForm, data sinty.Variant) void {
+    const saved = data.Lookup("contact") else { return }
+    if !saved.Is("as") return
+    const values = saved.Strings()
+    if values.Len() != 7 return
+    SetFormContact(form, ContactInfo {
+        Name = values.At(0)
+        Org = values.At(1)
+        Phone = values.At(2)
+        Email = values.At(3)
+        Url = values.At(4)
+        Address = values.At(5)
+        Note = values.At(6)
+    })
+}
+
+fn restoreLevel(window QrWindow, data sinty.Variant) void {
+    const saved = data.Lookup("correction") else { return }
+    if !saved.Is("i") return
+    match levelOf(saved.Int32()) {
+        Some(level): setLevel(window, level)
+        None: {}
+    }
+    window.form.correction.SetCurrentValue(qr.LevelLabel(formLevel(window)))
+}
+
+fn entryRow(group sinty.PreferencesGroup, title String) sinty.EntryRow {
+    const row = sinty.NewEntryRow(title, "")
+    group.AddRow(row.Row)
+    row
+}
+
+fn newWords() sit.TextView {
+    const words = sit.NewTextView()
+    words.SetWrapMode(.WordChar)
+    words.SetTopMargin(10)
+    words.SetBottomMargin(10)
+    words.SetLeftMargin(12)
+    words.SetRightMargin(12)
+    words.SetAcceptsTab(false)
+    words.AddCssClass("qrcodes-text")
+    sit.UpdateAccessibleText(words, .Label, Tr("Text or Web Address"))
+    words
+}
+
+fn textForm(words sit.TextView) sinty.PreferencesGroup {
+    const group = sinty.NewPreferencesGroup(Tr("Text"))
+    group.SetDescription(Tr("Any text or a web address"))
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetMinContentHeight(140)
+    scroll.SetMaxContentHeight(320)
+    scroll.SetPropagateNaturalHeight(true)
+    scroll.SetChild(words)
+    const row = sit.NewListBoxRow()
+    row.SetActivatable(false)
+    row.SetChild(scroll)
+    group.AddRow(row)
+    group
+}
+
+fn levelLabels() texts.List {
+    var labels = texts.NewList()
+    var number = 0
+    while number < 4 {
+        match levelOf(number) {
+            Some(level): labels.Append(qr.LevelLabel(level))
+            None: {}
+        }
+        number += 1
+    }
+    labels
+}
+
+/// Builds the four forms and the preview, without what they do.
+fn NewCreateForm() CreateForm {
+    const words = newWords()
+    const wifi = sinty.NewPreferencesGroup(Tr("Wi-Fi Network"))
+    wifi.SetDescription(Tr("Guests scan this code to join your network"))
+    const ssid = entryRow(wifi, Tr("Network Name"))
+    const security = sinty.NewSelectionRow(Tr("Security"), securityLabels(), Tr("WPA/WPA2"))
+    wifi.AddRow(security.AsWidget())
+    const password = sinty.NewPasswordRow(Tr("Password"), "")
+    wifi.AddRow(password.Row)
+    const hidden = sinty.NewSwitchRow(Tr("Hidden Network"), Tr("The network does not broadcast its name"), false)
+    wifi.AddRow(hidden.AsWidget())
+
+    const contact = sinty.NewPreferencesGroup(Tr("Contact"))
+    contact.SetDescription(Tr("Share a contact card"))
+    const choose = navRow("avatar-default-symbolic", Tr("Choose from Contacts"), Tr("Fill the card with someone you know"), fn() void {})
+    choose.Row.SetTooltipText(Tr("Ctrl+Shift+K"))
+    contact.AddRow(choose.Row)
+    const name = entryRow(contact, Tr("Name"))
+    const org = entryRow(contact, Tr("Organization"))
+    const phone = entryRow(contact, Tr("Phone"))
+    const email = entryRow(contact, Tr("Email"))
+    const url = entryRow(contact, Tr("Website"))
+    const address = entryRow(contact, Tr("Address"))
+    const note = entryRow(contact, Tr("Note"))
+
+    const barcode = sinty.NewPreferencesGroup(Tr("Barcode"))
+    const labels = barcodeLabels()
+    const first = labels.At(0)
+    const barcodeKind = sinty.NewSelectionRow(Tr("Format"), labels, first)
+    barcode.AddRow(barcodeKind.AsWidget())
+    const code = entryRow(barcode, Tr("Code"))
+
+    const kinds = sit.NewStack()
+    kinds.SetVhomogeneous(false)
+    kinds.SetTransitionType(.Crossfade)
+    discard kinds.AddTitled(textForm(words).Root, "text", Tr("Text"))
+    discard kinds.AddTitled(wifi.Root, "wifi", Tr("Wi-Fi"))
+    discard kinds.AddTitled(contact.Root, "contact", Tr("Contact"))
+    discard kinds.AddTitled(barcode.Root, "barcode", Tr("Barcode"))
+
+    const options = sinty.NewPreferencesGroup(Tr("Options"))
+    const correction = sinty.NewSelectionRow(Tr("Error Correction"), levelLabels(), qr.LevelLabel(.Medium))
+    correction.Expander.Action.SetSubtitle(Tr("Higher levels still scan when the code is partly damaged or covered, but make it denser"))
+    options.AddRow(correction.AsWidget())
+
+    const form = CreateForm {
+        choose = choose kinds = kinds words = words ssid = ssid security = security password = password hidden = hidden
+        name = name org = org phone = phone email = email url = url address = address note = note
+        barcodeKind = barcodeKind code = code barcodeGroup = barcode options = options correction = correction
+        preview = NewCodeView(320) previewStack = sit.NewStack() about = sit.NewLabel("")
+    }
+    updateBarcodeHint(form)
+    form
+}
+
+/// Makes the forms answer to what is typed and chosen.
+fn ConnectForm(window QrWindow) void {
+    const form = window.form
+    form.choose.OnActivated(fn() void capture(window) { chooseContact(window) })
+    discard form.words.GetBuffer().OnChanged(fn() void capture(window) { scheduleUpdate(window) })
+    const typed = [
+        form.ssid, form.password, form.name, form.org, form.phone, form.email, form.url, form.address, form.note, form.code
+    ]
+    for row in typed {
+        row.OnChanged(fn() void capture(window) {
+            scheduleUpdate(window)
+        })
+    }
+    form.security.OnSelected(fn(value String) void capture(window) {
+        window.form.security.SetCurrentValue(value)
+        window.form.password.Row.SetVisible(value != Tr("None"))
+        updateCreated(window)
+    })
+    form.hidden.OnActiveChanged(fn() void capture(window) {
+        updateCreated(window)
+    })
+    form.barcodeKind.OnSelected(fn(value String) void capture(window) {
+        window.form.barcodeKind.SetCurrentValue(value)
+        updateBarcodeHint(window.form)
+        updateCreated(window)
+    })
+    form.correction.OnSelected(fn(value String) void capture(window) {
+        const at = levelLabels().Find(value)
+        match levelOf(at) {
+            Some(level): setLevel(window, level)
+            None: {}
+        }
+        window.form.correction.SetCurrentValue(qr.LevelLabel(formLevel(window)))
+        updateCreated(window)
+    })
+    discard form.kinds.OnVisibleChildName(fn() void capture(window) {
+        window.form.options.Root.SetVisible(window.form.kinds.GetVisibleChildName() != "barcode")
+        updateCreated(window)
+    })
+}
+
+/// The page with the forms on the left and the code on the right.
+fn CreatePage(form CreateForm) sit.Box {
+    const outer = sit.NewBox(.Horizontal, 0)
+    const left = sit.NewBox(.Vertical, 18)
+    left.SetMarginStart(24)
+    left.SetMarginEnd(12)
+    left.SetMarginTop(12)
+    left.SetMarginBottom(32)
+    left.SetSizeRequest(360, -1)
+    left.Append(form.kinds)
+    left.Append(form.options.Root)
+    const scroll = scroller(left)
+    scroll.SetHexpand(false)
+    scroll.SetSizeRequest(400, -1)
+    outer.Append(scroll)
+
+    const preview = sit.NewBox(.Vertical, 16)
+    preview.SetHexpand(true)
+    preview.SetVexpand(true)
+    preview.SetValign(.Center)
+    preview.SetHalign(.Center)
+    preview.SetMarginStart(12)
+    preview.SetMarginEnd(24)
+    preview.SetMarginTop(24)
+    preview.SetMarginBottom(24)
+    form.previewStack.SetTransitionType(.Crossfade)
+    form.preview.Area.AddCssClass("qrcodes-code")
+    discard form.previewStack.AddNamed(form.preview.Area, "code")
+    const empty = sinty.NewStatusPage("dev.sinty.qrcodes", Tr("Nothing to Show Yet"), Tr("Empty form."))
+    discard form.previewStack.AddNamed(empty.Root, "empty")
+    preview.Append(form.previewStack)
+    form.about.AddCssClass("dim-label")
+    form.about.SetWrap(true)
+    form.about.SetMaxWidthChars(40)
+    form.about.SetJustify(.Center)
+    preview.Append(form.about)
+    outer.Append(preview)
+    sinty.ApplyViewEdge(preview)
+    outer
+}
