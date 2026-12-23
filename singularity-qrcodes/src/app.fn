@@ -220,7 +220,7 @@ fn main(args [String]) i32 {
     options.Add("share-wifi", "", Tr("Share the current Wi-Fi network as a code"), "")
     options.Add("new-code", "", Tr("Create a new code"), "")
     match options.Settle(args) {
-        Some(status): return status
+        Some(status): { return status }
         None: {}
     }
     sinty.RunApp<QrApp>(appId(), "singularity-qrcodes", Tr("QR Codes"), true, args, fn(host sinty.AppHost) QrApp {
