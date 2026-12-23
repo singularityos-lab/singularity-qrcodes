@@ -93,7 +93,7 @@ fn targetFile(asked String, kind String, suffix String) Result<String, intentPro
     if asked != "" {
         const file = fromHome(asked)
         if !path.IsAbsolute(file) return .Err(intentFault(.InvalidArgument, "path must be absolute"))
-        if sinty.FileExists(file) return .Err(intentFault(.Failed, file + " already exists"))
+        if sinty.FileExists(file) return .Err(intentFault(.Exists, file + " already exists"))
         return .Ok(file)
     }
     const folder = PicturesFolder()
