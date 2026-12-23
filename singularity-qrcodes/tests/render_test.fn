@@ -1,0 +1,44 @@
+package main
+
+import sinty.qr
+import std.text
+
+/// The dark modules a drawing covers, from its horizontal runs.
+fn drawnModules(svg String) i32 {
+    var total = 0
+    var at = 0
+    const size = SizeOf(svg)
+    while at < size {
+        if Piece(svg, at, 1) != "h" {
+            at += 1
+            continue
+        }
+        var end = at + 1
+        var run = 0
+        while end < size && DigitAt(svg, end) >= 0 && DigitAt(svg, end) <= 9 {
+            run = run * 10 + DigitAt(svg, end)
+            end += 1
+        }
+        if end > at + 1 && Piece(svg, end, 2) == "v1" { total += run }
+        at = end
+    }
+    total
+}
+
+test "svg draws every dark module once" {
+    const code = qr.EncodeText("HELLO WORLD", .Low, 4) else problem { panic(qr.DescribeError(problem)) }
+    const svg = Svg(code, 8)
+    expect(text.Contains(svg, "viewBox=\"0 0 29 29\""))
+    expect(text.EndsWith(svg, "</svg>\n"))
+    var dark = 0
+    var y = 0
+    while y < code.Size {
+        var x = 0
+        while x < code.Size {
+            if code.Module(x, y) { dark += 1 }
+            x += 1
+        }
+        y += 1
+    }
+    expect(drawnModules(svg) == dark)
+}

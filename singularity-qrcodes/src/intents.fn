@@ -248,7 +248,7 @@ fn hasEntry(history History, id String) bool {
     var found = false
     history.Items.Each(fn(index i32, entry HistoryEntry) void capture(id, &found) {
         discard index
-        if entry.Id == id { found = true }
+        if text.Equal(entry.Id, id) { found = true }
     })
     found
 }

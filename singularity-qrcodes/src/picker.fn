@@ -19,8 +19,9 @@ fn pickerButton(label String) sit.Button {
 
 fn openContacts(window sit.Window) bool {
     const app = sinty.AppById(contactsAppId()) else { return false }
-    app.LaunchUris(col.NewVec<String>(), window.GetDisplay().GetAppLaunchContext()) else problem {
-        sit.Warning("", "qrcodes: " + problem.Message)
+    match app.LaunchUris(col.NewVec<String>(), window.GetDisplay().GetAppLaunchContext()) {
+        Ok: {}
+        Err(problem): sit.Warning("", "qrcodes: " + problem.Message)
     }
     true
 }
@@ -30,43 +31,49 @@ struct contactRows {
     chosen fn(ContactCard) void
 }
 
+struct pickerState {
+    rows Option<contactRows>
+}
+
 @threadlocal
-var openPicker Option<contactRows> = .None
+var openPicker pickerState = pickerState { rows = .None }
 
 fn chooseCard(index i32) void {
-    const rows = openPicker.Edit(fn(&open Option<contactRows>) Option<contactRows> { replace open with .None }) else { return }
+    var closed Option<contactRows> = .None
+    openPicker.Edit(fn(&state pickerState) void capture(&closed) { closed = replace state.rows with .None })
+    const rows = closed else { return }
     const contactRows { cards chosen } = rows
     if index < 0 || index >= cards.Len() return
     chosen(col.At<ContactCard>(cards, index))
 }
 
-fn pickerMatches(query String) col.Vec<i32> {
-    openPicker.With(fn(open Option<contactRows>) col.Vec<i32> capture(query) {
-        var found = col.NewVec<i32>()
-        match open {
-            Some(rows): rows.cards.Each(fn(index i32, card ContactCard) void capture(query, &found) {
-                if card.Matches(query) { found.Push(index) }
-            })
-            None: {}
-        }
-        found
-    })
+fn matchesIn(open Option<contactRows>, query String) col.Vec<i32> {
+    var found = col.NewVec<i32>()
+    match open {
+        Some(rows): rows.cards.Each(fn(index i32, card ContactCard) void capture(query, &found) {
+            if card.Matches(query) { found.Push(index) }
+        })
+        None: {}
+    }
+    found
 }
 
-fn pickerCard(index i32) ContactCard {
-    openPicker.With(fn(open Option<contactRows>) ContactCard capture(index) {
-        match open {
-            Some(rows): col.At<ContactCard>(rows.cards, index)
-            None: newContactCard("")
-        }
-    })
+fn pickerMatches(query String) col.Vec<i32> { openPicker.With(fn(state pickerState) col.Vec<i32> capture(query) { matchesIn(state.rows, query) }) }
+
+fn cardIn(open Option<contactRows>, index i32) ContactCard {
+    match open {
+        Some(rows): col.At<ContactCard>(rows.cards, index)
+        None: newContactCard("")
+    }
 }
+
+fn pickerCard(index i32) ContactCard { openPicker.With(fn(state pickerState) ContactCard capture(index) { cardIn(state.rows, index) }) }
 
 /// Asks for one of the contacts and hands it to the handler.
 fn PickContact(parent sit.Window, $cards col.Vec<ContactCard>, $chosen fn(ContactCard) void) void {
     const empty = cards.Len() == 0
     var pending Option<contactRows> = .Some(contactRows { cards = $cards chosen = $chosen })
-    openPicker.Edit(fn(&open Option<contactRows>) void capture(&pending) { open = replace pending with .None })
+    openPicker.Edit(fn(&state pickerState) void capture(&pending) { state.rows = replace pending with .None })
     const dialog = sinty.NewAppDialog(parent, Tr("Choose a Contact"), 440, true)
     const window = dialog.Window
     window.SetDefaultSize(440, 560)

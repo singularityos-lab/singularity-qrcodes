@@ -77,7 +77,8 @@ fn Svg(code qr.Code, module i32) String {
         y += 1
     }
     discard out.Write("\"/>\n</svg>\n")
-    out.Finish() else { "" }
+    const document = out.Finish() else { return "" }
+    document
 }
 
 /// The height of a barcode in modules, with its margins and text.
@@ -171,5 +172,6 @@ fn BarcodeSvg(barcode Barcode, module i32) String {
             format.I32(labelSize()) + "\" text-anchor=\"middle\" fill=\"#000000\">" + gio.MarkupEscapeText(run.Text) + "</text>\n")
     })
     discard out.Write("</svg>\n")
-    out.Finish() else { "" }
+    const document = out.Finish() else { return "" }
+    document
 }

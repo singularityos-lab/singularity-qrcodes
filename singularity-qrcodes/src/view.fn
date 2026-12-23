@@ -48,7 +48,7 @@ struct CodeView {
     fn Clear(self) void { self.show(.Empty, self.side, Tr("No QR code")) }
 
     fn SetBarcode(self, barcode Barcode) void {
-        const height = num.Floor(num.Real(self.side) * 0.62)
+        const height = num.FloorInt(num.Real(self.side) * 0.62)
         self.show(.Bars(barcode.Clone()), height, i18n.Fill1(Tr("%s barcode"), barcode.Format.Label()))
     }
 }
@@ -63,21 +63,29 @@ fn paintBars(canvas sit.Canvas, barcode Barcode, width f64, height f64) void {
     const high = num.Real(BarcodeHeight(barcode))
     var module = smaller(width / wide, height / high)
     if module >= 1.0 {
-        const whole = num.Real(num.Floor(module))
+        const whole = num.Floor(module)
         if whole / module >= 0.8 { module = whole }
     }
-    const x = num.Real(num.Floor((width - module * wide) / 2.0))
-    const y = num.Real(num.Floor((height - module * high) / 2.0))
+    const x = num.Floor((width - module * wide) / 2.0)
+    const y = num.Floor((height - module * high) / 2.0)
     DrawBarcode(canvas, barcode, x, y, module)
 }
 
 fn paintSquare(canvas sit.Canvas, code qr.Code, width f64, height f64) void {
     const count = num.Real(code.Size + qr.Quiet() * 2)
     var module = smaller(width, height) / count
-    if module >= 1.0 { module = num.Real(num.Floor(module)) }
-    const x = num.Real(num.Floor((width - module * count) / 2.0))
-    const y = num.Real(num.Floor((height - module * count) / 2.0))
+    if module >= 1.0 { module = num.Floor(module) }
+    const x = num.Floor((width - module * count) / 2.0)
+    const y = num.Floor((height - module * count) / 2.0)
     qr.Draw(code, canvas, x, y, module)
+}
+
+fn paintCode(canvas sit.Canvas, shown shownCode, width f64, height f64) void {
+    match shown {
+        Empty: {}
+        Square(code): paintSquare(canvas, code, width, height)
+        Bars(barcode): paintBars(canvas, barcode, width, height)
+    }
 }
 
 /// Makes a view as wide as size.
@@ -95,11 +103,7 @@ fn NewCodeView(size i32) CodeView {
         discard owner
         codeViews.With(fn(views col.Map<viewState>) void capture(painted, canvas, width, height) {
             discard views.Visit(painted, fn(state viewState) void capture(canvas, width, height) {
-                match state.shown {
-                    Empty: {}
-                    Square(code): paintSquare(canvas, code, num.Real(width), num.Real(height))
-                    Bars(barcode): paintBars(canvas, barcode, num.Real(width), num.Real(height))
-                }
+                paintCode(canvas, state.shown, num.Real(width), num.Real(height))
             })
         })
     })

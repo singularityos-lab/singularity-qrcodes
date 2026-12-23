@@ -6,6 +6,7 @@ import sinty
 import sit
 import sit.gio
 import std.bytes
+import std.text
 import texts
 
 /// Tells whether this computer can read codes from pictures.

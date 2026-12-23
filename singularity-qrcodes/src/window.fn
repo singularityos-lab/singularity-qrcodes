@@ -111,12 +111,7 @@ fn setLastSource(window QrWindow, source String) void {
 
 fn currentContent(window QrWindow) Option<Content> {
     var found Option<Content> = .None
-    editState(window.app.Window, fn(&state windowState) void capture(&found) {
-        match state.current {
-            Some(content): { found = .Some(content.Copy()) }
-            None: {}
-        }
-    })
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = copyContent(state.current) })
     found
 }
 
@@ -145,13 +140,22 @@ fn setGroups(window QrWindow, groups col.Vec<ScanGroup>, note String) void {
 
 fn sharedNetwork(window QrWindow) Option<WifiInfo> {
     var found Option<WifiInfo> = .None
-    editState(window.app.Window, fn(&state windowState) void capture(&found) {
-        match state.sharedInfo {
-            Some(info): { found = .Some(info.Copy()) }
-            None: {}
-        }
-    })
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = copyWifi(state.sharedInfo) })
     found
+}
+
+fn copyContent(content Option<Content>) Option<Content> {
+    match content {
+        Some(found): .Some(found.Copy())
+        None: .None
+    }
+}
+
+fn copyBarcode(barcode Option<Barcode>) Option<Barcode> {
+    match barcode {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
 }
 
 fn copyCode(code Option<qr.Code>) Option<qr.Code> {
@@ -176,12 +180,7 @@ fn madeCode(window QrWindow) Option<qr.Code> {
 
 fn createdBar(window QrWindow) Option<Barcode> {
     var found Option<Barcode> = .None
-    editState(window.app.Window, fn(&state windowState) void capture(&found) {
-        match state.createdBar {
-            Some(bar): { found = .Some(bar.Clone()) }
-            None: {}
-        }
-    })
+    editState(window.app.Window, fn(&state windowState) void capture(&found) { found = copyBarcode(state.createdBar) })
     found
 }
 
@@ -377,7 +376,7 @@ fn ScanFiles(window QrWindow, files texts.List) void {
         scanFile(window, files.At(0), "image")
         return
     }
-    scanBatch(window, files)
+    scanBatch(window, files.Copy())
 }
 
 fn portalMessage(problem sinty.PortalProblem) String {
@@ -395,12 +394,12 @@ fn portalMessage(problem sinty.PortalProblem) String {
 fn ScanScreenshot(window QrWindow) void {
     if !ScanAvailable() return
     sinty.NewPortalRequest().Screenshot("", fn($answer Result<String, sinty.PortalProblem>) void capture(window) {
-        if !alive(window) return
         const uri = answer else problem {
             const message = portalMessage(problem)
-            if message != "" { showError(window, Tr("Can't Take a Screenshot"), message) }
+            if message != "" && alive(window) { showError(window, Tr("Can't Take a Screenshot"), message) }
             return
         }
+        if !alive(window) return
         scanFile(window, sinty.PathFromUri(uri), "screenshot")
     })
 }
@@ -436,15 +435,21 @@ fn scanClipboard(window QrWindow) void {
         showToast(window, Tr("The clipboard does not hold a picture"))
         return
     }
-    clipboard.ReadValue(sit.ContentTypeFileList(), fn($value Option<sit.ContentValue>) void capture(window) {
-        if !alive(window) return
-        const found = value else {
+    clipboard.ReadFilesAsync(.None, fn(source sit.Clipboard, $answer sit.ClipboardReadResult) void capture(window) {
+        const found = source.ReadFilesFinish($answer) else {
             showToast(window, Tr("The clipboard does not hold a picture"))
             return
         }
-        const files = localFiles(found.Uris)
+        if !alive(window) return
+        var held = found
+        var uris = texts.NewList()
+        while true {
+            const file = held.PopFront() else { break }
+            uris.Append($file)
+        }
+        const files = localFiles(texts.Join(uris, "\n"))
         if files.Len() > 1 {
-            scanBatch(window, files)
+            scanBatch(window, $files)
             return
         }
         if files.Len() == 1 {
@@ -520,15 +525,16 @@ fn scanNext(window QrWindow, $files texts.List, $done col.Vec<ScanGroup>, batch 
     window.busyPage.SetDescription(label)
     discard sinty.RunWithResult<Result<col.Vec<Decoded>, ScanProblem>>(fn() Result<col.Vec<Decoded>, ScanProblem> capture($file) {
         DecodeFile(file)
-    }, fn(result Result<col.Vec<Decoded>, ScanProblem>) void capture(window, $files, $label, var done, batch) {
+    }, fn(result Result<col.Vec<Decoded>, ScanProblem>) void capture(window, $files, $label, $done, batch) {
         if !alive(window) return
         var group = NewScanGroup(label)
         match result {
             Ok(found): { group.Codes = col.CloneVec<Decoded>(found) }
             Err(problem): { group.Error = readError(problem) }
         }
-        done.Push($group)
-        scanNext(window, $files, $done, batch)
+        var groups = col.CloneVec<ScanGroup>(done)
+        groups.Push($group)
+        scanNext(window, files.Copy(), $groups, batch)
     })
 }
 
@@ -631,7 +637,7 @@ fn showCodes(window QrWindow, groups col.Vec<ScanGroup>, note String) void {
 }
 
 fn codesGroup(window QrWindow, group ScanGroup, named bool) sinty.PreferencesGroup {
-    const shown = sinty.NewPreferencesGroup(if named { group.Source } else { "" })
+    const shown = sinty.NewPreferencesGroup(if named { text.Copy(group.Source) } else { "" })
     if group.Codes.Len() == 0 {
         const row = sinty.NewActionRow(if group.Error != "" { Tr("Can't read this picture") } else { Tr("No code found") }, group.Error)
         row.SetIconName("image-missing-symbolic")
@@ -664,8 +670,7 @@ fn titleOf(content Content) String {
 }
 
 fn showContent(window QrWindow, content Content) void {
-    const kept = content.Copy()
-    editState(window.app.Window, fn(&state windowState) void capture($kept) { state.current = .Some($kept) })
+    editState(window.app.Window, fn(&state windowState) void capture(content) { state.current = .Some(content.Copy()) })
     window.resultBack.SetVisible(false)
     window.resultKind.SetLabel(content.Summary())
     window.resultIcon.SetFromIconName(content.Kind.IconName())
@@ -741,16 +746,13 @@ fn fillActions(window QrWindow, content Content) void {
 }
 
 fn wifiPill(window QrWindow, content Content) void {
-    const info = match content.Wifi {
-        Some(found): found.Copy()
-        None: { return }
-    }
+    const info = copyWifi(content.Wifi) else { return }
     const button = pill(window, Tr("Connect"), true, fn() void {})
     discard button.OnClicked(fn() void capture(window, button, $info) { joinWifi(window, info, button) })
 }
 
 fn fieldRow(window QrWindow, field Field) sinty.ActionRow {
-    const row = sinty.NewActionRow(field.Label, if field.Secret { mask(field.Value) } else { field.Value })
+    const row = sinty.NewActionRow(field.Label, if field.Secret { mask(field.Value) } else { text.Copy(field.Value) })
     row.Row.SetActivatable(false)
     if field.Secret {
         const reveal = flatButton("view-reveal-symbolic", Tr("Show"))
@@ -828,7 +830,8 @@ fn contactOf(content Content) ContactInfo {
 
 fn nowStamp() String {
     const now = gio.NewDateTimeNowLocal() else { return "" }
-    now.Format("%Y%m%d-%H%M%S") else { "" }
+    const stamp = now.Format("%Y%m%d-%H%M%S") else { return "" }
+    stamp
 }
 
 fn openContact(window QrWindow, content Content) void {
@@ -932,7 +935,7 @@ fn suggestedName(window QrWindow, suffix String) String {
 }
 
 fn writeDocument(file String, content String) Result<void, String> {
-    gio.FileSetContents(file, bytes.FromText(content)) else problem { return .Err(problem.Message) }
+    gio.FileSetContents(file, bytes.FromText(content)) else problem { return .Err(text.Copy(problem.Message)) }
     .Ok
 }
 
@@ -1014,7 +1017,7 @@ fn copyAll(window QrWindow) void {
         discard index
         group.Codes.Each(fn(at i32, code Decoded) void capture(&lines) {
             discard at
-            lines.Append(code.Text)
+            lines.Append(text.Copy(code.Text))
         })
     })
     if lines.Len() == 0 return
@@ -1048,7 +1051,7 @@ fn copyCurrent(window QrWindow) void {
         return
     }
     const texture = sit.NewTextureFromBytes(data) else problem {
-        showError(window, Tr("Can't Copy the Code"), problem.Message())
+        showError(window, Tr("Can't Copy the Code"), problem.Message)
         return
     }
     window.app.Window.GetClipboard().SetTexture(texture)
@@ -1244,10 +1247,9 @@ fn showShared(window QrWindow, info WifiInfo) void {
         return
     }
     window.shareCode.SetCode(code)
-    const kept = info.Copy()
-    editState(window.app.Window, fn(&state windowState) void capture($code, $kept) {
-        state.shared = .Some($code)
-        state.sharedInfo = .Some($kept)
+    editState(window.app.Window, fn(&state windowState) void capture(code, info) {
+        state.shared = .Some(code.Clone())
+        state.sharedInfo = .Some(info.Copy())
     })
     window.shareName.SetLabel(info.Ssid)
     const open = info.Security == "nopass"

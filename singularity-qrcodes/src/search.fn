@@ -75,7 +75,7 @@ fn replyMetas(call sinty.SearchCall) void {
         actions.Add("save", Tr("Save Image"), "document-save-symbolic")
         metas.AddDetailed(
             sinty.SearchMeta {
-                Id = id
+                Id = text.Copy(id)
                 Name = text.Copy(id)
                 Description = i18n.Fill2(Tr("QR code, %d × %d modules"), size, size)
                 Icon = "dev.sinty.qrcodes"

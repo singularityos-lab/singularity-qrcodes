@@ -134,8 +134,9 @@ fn addLaunchCommands(host sinty.AppHost) void {
         ScanFiles(ShowWindow(host), localFiles(texts.Join(uris, "\n")))
     })
     discard host.AddValueCommand("show-file", "s", fn(value sinty.Variant) void {
-        gio.AppInfoLaunchDefaultForUri(gio.LocalFileUri(value.Text()), gio.NewAppLaunchContext()) else problem {
-            sit.Warning("", "qrcodes: " + problem.Message)
+        match gio.AppInfoLaunchDefaultForUri(gio.LocalFileUri(value.Text()), gio.NewAppLaunchContext()) {
+            Ok: {}
+            Err(problem): sit.Warning("", "qrcodes: " + problem.Message)
         }
     })
 }
