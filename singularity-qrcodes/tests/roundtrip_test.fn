@@ -40,7 +40,8 @@ fn textOf(count i32, seed i32) String {
 
 fn fromPicture($data Option<own bytes.Bytes>) col.Vec<Decoded> {
     const picture = data else { return col.NewVec<Decoded>() }
-    DecodePictureData(picture) else { return col.NewVec<Decoded>() }
+    const found = DecodePictureData(picture) else { return col.NewVec<Decoded>() }
+    found
 }
 
 fn readsAs(kind CodeFormat, value String, read CodeFormat, wanted String) bool {
@@ -63,7 +64,8 @@ fn svgBars(svg String) i32 {
         var start = SizeOf(part)
         while start > 0 && Piece(part, start - 1, 1) != "h" { start -= 1 }
         const width = texts.ParseUnsigned(After(part, start), 10, 32) else { 0 }
-        drawn += i32.From(width) else { 0 }
+        const bar = i32.From(width) else { 0 }
+        drawn += bar
         at += 1
     }
     drawn
@@ -117,7 +119,7 @@ test "accents and payloads read back" {
     if !ScanAvailable() return
     const network = wifi("Caffè; \"Wi,Fi\": \\ ☕", "WPA", "p;a:s,s\\", false)
     const payload = PayloadWifi(network)
-    for value in ["Caffè ☕ Ünïcödé 日本語", payload, "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEND:VCARD"] {
+    for value in ["Caffè ☕ Ünïcödé 日本語", PayloadWifi(network), "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEND:VCARD"] {
         expect(decoded(square(value, .Medium, -1)) == value)
     }
     const read = wifiOf(ParseContent(decoded(square(payload, .High, -1))))
@@ -204,7 +206,7 @@ test "code128 reads back" {
 test "several codes in one picture" {
     if !ScanAvailable() return
     const surface = sit.NewImageSurface(900, 520)
-    const canvas = surface.Canvas()
+    const canvas = sit.NewCanvas(surface)
     canvas.SetSourceRgb(1.0, 1.0, 1.0)
     canvas.Paint()
     qr.Draw(square("https://example.org/one", .Medium, -1), canvas, 20.0, 20.0, 6.0)

@@ -3,8 +3,9 @@ package main
 import std.text
 
 fn wifiOf(content Content) WifiInfo {
-    match content.Wifi {
-        Some(info): info.Copy()
+    const kept = copyWifi(content.Wifi)
+    match kept {
+        Some(info): info
         None: panic("no network")
     }
 }
@@ -13,7 +14,7 @@ fn isSecret(content Content, key String) bool {
     var secret = false
     content.Fields.Each(fn(index i32, field Field) void capture(key, &secret) {
         discard index
-        if field.Key == key { secret = field.Secret }
+        if text.Equal(field.Key, key) { secret = field.Secret }
     })
     secret
 }

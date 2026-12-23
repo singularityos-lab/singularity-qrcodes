@@ -1,6 +1,7 @@
 package main
 
 import sinty.collections as col
+import std.text
 
 fn fixtures(name String) String { "../legacy/tests/fixtures/contacts/" + name }
 
@@ -13,7 +14,7 @@ fn cardWithId(cards col.Vec<ContactCard>, uid String) ContactCard {
     var found Option<ContactCard> = .None
     cards.Each(fn(index i32, card ContactCard) void capture(uid, &found) {
         discard index
-        if card.Uid == uid { found = .Some(card.Clone()) }
+        if text.Equal(card.Uid, uid) { found = .Some(card.Clone()) }
     })
     const card = found else { panic("no card " + uid) }
     card

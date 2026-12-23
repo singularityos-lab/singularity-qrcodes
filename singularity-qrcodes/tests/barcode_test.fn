@@ -7,9 +7,13 @@ import texts
 
 fn bits(groups String) String { texts.Replace(groups, " ", "") }
 
-fn widthBits(symbols [4]String) String {
+fn widthBits(symbols String) String {
     var out = ""
-    for widths in symbols {
+    const list = texts.Split(symbols, 32)
+    var index = 0
+    while index < list.Len() {
+        const widths = list.At(index)
+        index += 1
         var at = 0
         while at < SizeOf(widths) {
             out = out + repeated(if at % 2 == 0 { "1" } else { "0" }, DigitAt(widths, at))
@@ -24,7 +28,12 @@ fn made(kind CodeFormat, value String) Barcode {
     bar
 }
 
-fn rejects(kind CodeFormat, value String) bool { EncodeBarcode(kind, value).IsErr() }
+fn rejects(kind CodeFormat, value String) bool {
+    match EncodeBarcode(kind, value) {
+        Ok(_): false
+        Err(_): true
+    }
+}
 
 fn completed(kind CodeFormat, value String) String {
     const code = CompleteCode(kind, value) else problem { panic(value + ": " + problem) }
@@ -130,7 +139,7 @@ test "barcode code128 widths" {
 
 test "barcode code128 reference" {
     const bar = made(.CODE128, "12")
-    expect(bar.Pattern() == widthBits(["211232", "112232", "122231", "2331112"]))
+    expect(bar.Pattern() == widthBits("211232 112232 122231 2331112"))
     expect(bar.Width() == 11 * 3 + 13)
 }
 
@@ -163,6 +172,12 @@ test "barcode code128 sets" {
     expect(rejects(.CODE128, repeated("x", MaxCode128() + 1)))
 }
 
+fn byteAt(stride u64, column i32, row i32) u64 {
+    const x = u64.From(column) else { return 0 }
+    const y = u64.From(row) else { return 0 }
+    y * stride + x * 4
+}
+
 test "barcode render" {
     const bar = made(.EAN13, "4006381333931")
     const data = BarcodePngBytes(bar, 3) else { panic("no picture") }
@@ -173,8 +188,9 @@ test "barcode render" {
     var x = 0
     while x < bar.Width() {
         const column = (bar.QuietLeft + x) * 3 + 1
-        const at = u64.From(y) * picture.Stride + u64.From(column) * 4
-        const dark = picture.Data.At(at) < 128
+        const at = byteAt(picture.Stride, column, y)
+        const level = picture.Data.At(at) else { panic("outside of the picture") }
+        const dark = level < 128
         expect(dark == bar.Bar(x))
         x += 1
     }
