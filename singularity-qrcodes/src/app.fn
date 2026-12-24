@@ -219,7 +219,7 @@ fn main(args [String]) i32 {
     options.Add("scan-screen", "", Tr("Scan a code in an area of the screen"), "")
     options.Add("share-wifi", "", Tr("Share the current Wi-Fi network as a code"), "")
     options.Add("new-code", "", Tr("Create a new code"), "")
-    match options.Settle(args) {
+    match options.SettleWithoutFiles(args) {
         Some(status): { return status }
         None: {}
     }
