@@ -245,3 +245,7 @@ if get_option('legacy_vala')
     test('roundtrip', roundtrip_test, args: [meson.current_build_dir()], timeout: 120)
   endif
 endif
+
+install_subdir('guide/C',
+  install_dir: get_option('datadir') / 'singularity' / 'help'
+)
