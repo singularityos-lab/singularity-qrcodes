@@ -82,7 +82,7 @@ test "content split escaped" {
 }
 
 test "content mecard" {
-    const c = ParseContent("MECARD:N:Lovelace,Ada;TEL:+441234567;EMAIL:ada@example.Org;URL:https://ada.example;ADR:12 St James\\, London;NOTE:First programmer\\; mathematician;BDAY:18151210;;")
+    const c = ParseContent("MECARD:N:Lovelace,Ada;TEL:+441234567;EMAIL:ada@example.org;URL:https://ada.example;ADR:12 St James\\, London;NOTE:First programmer\\; mathematician;BDAY:18151210;;")
     expect(c.Kind.Id() == ContentKind.Contact.Id())
     expect(c.Field("name") == "Ada Lovelace")
     expect(c.Title == "Ada Lovelace")
@@ -185,7 +185,7 @@ test "content otpauth" {
     expect(c.Field("account") == "john@example.com")
     expect(c.Field("secret") == "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ")
     expect(c.Field("digits") == "6")
-    expect(c.Title == "ACME Co(john@example.com)")
+    expect(c.Title == "ACME Co (john@example.com)")
     expect(isSecret(c, "secret"))
     const h = ParseContent("otpauth://hotp/Bank:carol?secret=GEZDGNBVGY3TQOJQ&counter=5")
     expect(h.Kind.Id() == ContentKind.Otp.Id())
