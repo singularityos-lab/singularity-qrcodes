@@ -117,7 +117,7 @@ fn PickContact(parent sit.Window, $cards col.Vec<ContactCard>, $chosen fn(Contac
     dialog.Content.Append(box)
 
     const fill = fn(query String) void capture(group, results, dialog) {
-        group.Clear()
+        group.EndRows()
         const shown = pickerMatches(query)
         shown.Each(fn(at i32, index i32) void capture(group, dialog) {
             discard at

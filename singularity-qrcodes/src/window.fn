@@ -1082,7 +1082,7 @@ fn historyProblem() String { WithHistory<String>(fn(&history History) String { t
 fn removeEntry(id String) void { WithHistory<void>(fn(&history History) void capture(id) { history.Remove(id) }) }
 
 fn fillHistory(window QrWindow) void {
-    window.historyGroup.Clear()
+    window.historyGroup.EndRows()
     const now = gio.NewDateTimeNowLocal() else { return }
     const entries = historyEntries()
     entries.Each(fn(index i32, entry HistoryEntry) void capture(window, now) {
