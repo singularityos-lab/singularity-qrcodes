@@ -25,6 +25,7 @@ fn pillButton(label String, suggested bool, $pressed fn() void) sit.Button {
 }
 
 fn emptyBox(box sit.Box) void {
+    sit.ReleaseChildren(box)
     while true {
         const child = box.GetFirstChild() else { break }
         box.Remove(child)
