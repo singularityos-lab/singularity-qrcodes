@@ -1,0 +1,967 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-qrcodes\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d Code Found"
+msgid_plural "%d Codes Found"
+msgstr[0] "%d código encontrado"
+msgstr[1] "%d códigos encontrados"
+
+#, c-format
+msgid "%d Code in %d Pictures"
+msgid_plural "%d Codes in %d Pictures"
+msgstr[0] "%d código en %d imágenes"
+msgstr[1] "%d códigos en %d imágenes"
+
+#, c-format
+msgid "%d code copied"
+msgid_plural "%d codes copied"
+msgstr[0] "%d código copiado"
+msgstr[1] "%d códigos copiados"
+
+#, c-format
+msgid "%d digits for products; leave out the last one and it is worked out for you"
+msgstr "%d dígitos para productos; si omites el último, se calcula"
+
+#, c-format
+msgid "%d picture has no code"
+msgid_plural "%d pictures have no code"
+msgstr[0] "%d imagen no tiene código"
+msgstr[1] "%d imágenes no tienen código"
+
+#, c-format
+msgid "%s %s, %d modules wide"
+msgstr "%s %s, %d módulos de ancho"
+
+#, c-format
+msgid "%s You can type the password yourself to make the code."
+msgstr "%s Puedes escribir la contraseña para crear el código."
+
+#, c-format
+msgid "%s barcode"
+msgstr "Código de barras %s"
+
+#, c-format
+msgid "%s codes have %d digits, or %d without the check digit."
+msgstr "Los códigos %s tienen %d dígitos, o %d sin el dígito de control."
+
+#, c-format
+msgid "%s codes hold only digits."
+msgstr "Los códigos %s solo contienen dígitos."
+
+#, c-format
+msgid "%s copied"
+msgstr "%s: copiado"
+
+#, c-format
+msgid "%s is not saved on this computer."
+msgstr "%s no está guardada en este equipo."
+
+#, c-format
+msgid "%s m"
+msgstr "%s m"
+
+#, c-format
+msgid "%s seconds"
+msgstr "%s segundos"
+
+#, c-format
+msgid "%s uses a company sign-in, which cannot be shared as a code."
+msgstr "%s usa un acceso de empresa, que no se puede compartir como código."
+
+#, c-format
+msgid "%s, %d characters, %d modules wide"
+msgstr "%s, %d caracteres, %d módulos de ancho"
+
+#, c-format
+msgid "%s, %s"
+msgstr "%s, %s"
+
+#, c-format
+msgid "%s. Scan the code with a phone camera to join without typing the password."
+msgstr "%s. Escanea el código con la cámara de un teléfono para unirte sin escribir la contraseña."
+
+msgid "Access was denied."
+msgstr "Se denegó el acceso."
+
+msgid "Account"
+msgstr "Cuenta"
+
+msgid "Add to Authenticator"
+msgstr "Añadir a Autenticador"
+
+msgid "Add to Contacts"
+msgstr "Añadir a Contactos"
+
+msgid "Address"
+msgstr "Dirección"
+
+msgid "Algorithm"
+msgstr "Algoritmo"
+
+msgid "All Codes"
+msgstr "Todos los códigos"
+
+msgid "Altitude"
+msgstr "Altitud"
+
+msgid "Any text or a web address"
+msgstr "Cualquier texto o una dirección web"
+
+msgid "Barcode"
+msgstr "Código de barras"
+
+#, c-format
+msgid "Barcode %s"
+msgstr "Código de barras %s"
+
+msgid "Birthday"
+msgstr "Cumpleaños"
+
+msgid "Book Number (ISBN)"
+msgstr "Número de libro (ISBN)"
+
+msgid "Built without ZBar: scanning is unavailable, creating works."
+msgstr "Compilado sin ZBar: el escaneo no está disponible, la creación sí."
+
+msgid "CSV Spreadsheet"
+msgstr "Hoja de cálculo CSV"
+
+msgid "Call"
+msgstr "Llamar"
+
+msgid "Camera"
+msgstr "Cámara"
+
+msgid "Camera Not Available"
+msgstr "Cámara no disponible"
+
+msgid "Camera access denied. Allow it in privacy settings."
+msgstr "Acceso a la cámara denegado. Permítelo en los ajustes de privacidad."
+
+msgid "Camera preview"
+msgstr "Vista previa de la cámara"
+
+msgid "Can't Copy the Code"
+msgstr "No se puede copiar el código"
+
+msgid "Can't Join the Network"
+msgstr "No se puede unir a la red"
+
+msgid "Can't Read the Picture"
+msgstr "No se puede leer la imagen"
+
+msgid "Can't Save the Code"
+msgstr "No se puede guardar el código"
+
+msgid "Can't Save the Contact"
+msgstr "No se puede guardar el contacto"
+
+msgid "Can't Share the Wi-Fi Network"
+msgstr "No se puede compartir la red Wi-Fi"
+
+msgid "Can't Take a Screenshot"
+msgstr "No se puede hacer la captura"
+
+msgid "Can't read this picture"
+msgstr "No se puede leer esta imagen"
+
+msgid "Cc"
+msgstr "Cc"
+
+msgid "Check Digit"
+msgstr "Dígito de control"
+
+msgid "Choose a Contact"
+msgstr "Elegir un contacto"
+
+msgid "Choose from Contacts"
+msgstr "Elegir de Contactos"
+
+msgid "Choose what the code holds. You can save it as a picture or copy it."
+msgstr "Elige qué contiene el código. Puedes guardarlo como imagen o copiarlo."
+
+msgid "Choose where the code is, or drop pictures anywhere in this window."
+msgstr "Elige dónde está el código, o suelta imágenes en esta ventana."
+
+msgid "Clear"
+msgstr "Borrar"
+
+msgid "Clear History"
+msgstr "Borrar historial"
+
+msgid "Clear History?"
+msgstr "¿Borrar el historial?"
+
+msgid "Clear History…"
+msgstr "Borrar historial…"
+
+msgid "Clear Search"
+msgstr "Borrar búsqueda"
+
+msgid "Clipboard"
+msgstr "Portapapeles"
+
+msgid "Close Window"
+msgstr "Cerrar ventana"
+
+msgid "Code"
+msgstr "Código"
+
+msgid "Code 128"
+msgstr "Code 128"
+
+msgid "Code 128 holds only basic Latin letters, digits and symbols."
+msgstr "Code 128 solo contiene letras latinas básicas, dígitos y símbolos."
+
+msgid "Code from a Contact…"
+msgstr "Código de un contacto…"
+
+msgid "Codes you scanned or created before"
+msgstr "Códigos que escaneaste o creaste antes"
+
+msgid "Connect"
+msgstr "Conectar"
+
+#, c-format
+msgid "Connecting to %s"
+msgstr "Conectando a %s"
+
+msgid "Contact"
+msgstr "Contacto"
+
+msgid "Contact Card"
+msgstr "Tarjeta de contacto"
+
+msgid "Content"
+msgstr "Contenido"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Copy"
+msgstr "Copiar"
+
+#, c-format
+msgid "Copy %s"
+msgstr "Copiar %s"
+
+msgid "Copy (Ctrl+Shift+C)"
+msgstr "Copiar (Ctrl+Mayús+C)"
+
+msgid "Copy All (Ctrl+Shift+C)"
+msgstr "Copiar todo (Ctrl+Mayús+C)"
+
+msgid "Copy Image (Ctrl+Shift+C)"
+msgstr "Copiar imagen (Ctrl+Mayús+C)"
+
+msgid "Copy Password"
+msgstr "Copiar contraseña"
+
+msgid "Copy Text"
+msgstr "Copiar texto"
+
+msgid "Copy Text (Ctrl+Shift+C)"
+msgstr "Copiar texto (Ctrl+Mayús+C)"
+
+msgid "Could Not Open Authenticator"
+msgstr "No se pudo abrir Autenticador"
+
+msgid "Couldn't create the image."
+msgstr "No se pudo crear la imagen."
+
+msgid "Couldn't open the camera."
+msgstr "No se pudo abrir la cámara."
+
+msgid "Couldn't read the history."
+msgstr "No se pudo leer el historial."
+
+msgid "Couldn't read the picture in the clipboard"
+msgstr "No se pudo leer la imagen del portapapeles"
+
+msgid "Couldn't save the image."
+msgstr "No se pudo guardar la imagen."
+
+msgid "Couldn't set up the camera stream."
+msgstr "No se pudo preparar la señal de la cámara."
+
+msgid "Couldn't start the camera."
+msgstr "No se pudo iniciar la cámara."
+
+msgid "Counter"
+msgstr "Contador"
+
+msgid "Counter-based (HOTP)"
+msgstr "Por contador (HOTP)"
+
+msgid "Create"
+msgstr "Crear"
+
+msgid "Create QR codes for links, Wi-Fi networks and contacts, and barcodes for products."
+msgstr "Crea códigos QR para enlaces, redes Wi-Fi y contactos, y códigos de barras para productos."
+
+msgid "Create a Code"
+msgstr "Crear un código"
+
+msgid "Create a new code"
+msgstr "Crear un código nuevo"
+
+#, c-format
+msgid "Created %s"
+msgstr "Creada %s"
+
+msgid "Ctrl+Shift+K"
+msgstr "Ctrl+Mayús+K"
+
+msgid "Digits"
+msgstr "Dígitos"
+
+msgid "Does not match, the code may be misread"
+msgstr "No coincide, puede que el código se haya leído mal"
+
+msgid "EAN-13"
+msgstr "EAN-13"
+
+msgid "EAN-13, EAN-8, UPC-A or Code 128"
+msgstr "EAN-13, EAN-8, UPC-A o Code 128"
+
+msgid "EAN-8"
+msgstr "EAN-8"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Edit as New Code"
+msgstr "Editar como código nuevo"
+
+msgid "Email"
+msgstr "Correo electrónico"
+
+msgid "Empty form."
+msgstr "Formulario vacío."
+
+msgid "Error Correction"
+msgstr "Corrección de errores"
+
+msgid "Every picture has at least one code"
+msgstr "Todas las imágenes tienen al menos un código"
+
+msgid "Exactly what the code holds"
+msgstr "Exactamente lo que contiene el código"
+
+msgid "Export Results as CSV…"
+msgstr "Exportar resultados a CSV…"
+
+msgid "Export as CSV"
+msgstr "Exportar a CSV"
+
+msgid "Export as CSV (Ctrl+E)"
+msgstr "Exportar a CSV (Ctrl+E)"
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "Fill the card with someone you know"
+msgstr "Rellena la tarjeta con alguien que conoces"
+
+#, c-format
+msgid "Filled in from %s"
+msgstr "Rellenado desde %s"
+
+msgid "Find the Book"
+msgstr "Buscar el libro"
+
+msgid "For a link, a text, a Wi-Fi network or a contact"
+msgstr "Para un enlace, un texto, una red Wi-Fi o un contacto"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Guests scan this code to join your network"
+msgstr "Los invitados escanean este código para unirse a tu red"
+
+msgid "Hidden Network"
+msgstr "Red oculta"
+
+msgid "Hide"
+msgstr "Ocultar"
+
+msgid "Higher levels still scan when the code is partly damaged or covered, but make it denser"
+msgstr "Con niveles más altos el código se lee aunque esté algo dañado o tapado, pero es más denso"
+
+msgid "History"
+msgstr "Historial"
+
+msgid "Image File"
+msgstr "Archivo de imagen"
+
+msgid "Image copied"
+msgstr "Imagen copiada"
+
+msgid "Images"
+msgstr "Imágenes"
+
+#, c-format
+msgid "In %s"
+msgstr "En %s"
+
+msgid "Job Title"
+msgstr "Cargo"
+
+msgid "Latitude"
+msgstr "Latitud"
+
+#, c-format
+msgid "Letters, digits and symbols, up to %d characters, for labels and shipping"
+msgstr "Letras, dígitos y símbolos, hasta %d caracteres, para etiquetas y envíos"
+
+msgid "Location"
+msgstr "Ubicación"
+
+msgid "Longitude"
+msgstr "Longitud"
+
+msgid "Looking for Codes…"
+msgstr "Buscando códigos…"
+
+msgid "Looking for a Code…"
+msgstr "Buscando un código…"
+
+msgid "Message"
+msgstr "Mensaje"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Network Name"
+msgstr "Nombre de la red"
+
+msgid "NetworkManager is not running, so QR Codes cannot join networks. Enter the password in your network settings instead."
+msgstr "NetworkManager no está en ejecución, así que Códigos QR no puede unirse a redes. Introduce la contraseña en los ajustes de red."
+
+msgid "NetworkManager is not running, so QR Codes cannot read the current Wi-Fi network."
+msgstr "NetworkManager no está en ejecución, así que Códigos QR no puede leer la red Wi-Fi actual."
+
+msgid "NetworkManager is not running, so QR Codes cannot read the saved Wi-Fi networks."
+msgstr "NetworkManager no se está ejecutando, así que Códigos QR no puede leer las redes Wi-Fi guardadas."
+
+msgid "New Barcode"
+msgstr "Código de barras nuevo"
+
+msgid "New Code"
+msgstr "Código nuevo"
+
+msgid "Nickname"
+msgstr "Apodo"
+
+msgid "No Code Found"
+msgstr "No se encontró ningún código"
+
+msgid "No Contacts"
+msgstr "No hay contactos"
+
+msgid "No History Yet"
+msgstr "Aún no hay historial"
+
+msgid "No Matching Contacts"
+msgstr "Ningún contacto coincide"
+
+msgid "No QR code"
+msgstr "Ningún código QR"
+
+msgid "No app can open contact cards"
+msgstr "Ninguna aplicación puede abrir tarjetas de contacto"
+
+msgid "No app can open this link"
+msgstr "Ninguna aplicación puede abrir este enlace"
+
+msgid "No camera found. Check that it is connected, on, and not in use by another app."
+msgstr "No se encontró ninguna cámara. Comprueba que esté conectada, encendida y que no la use otra aplicación."
+
+msgid "No code found"
+msgstr "No se encontró ningún código"
+
+msgid "No codes yet."
+msgstr "Aún no hay códigos."
+
+msgid "No readable code. Use a sharper picture or crop around the code."
+msgstr "Ningún código legible. Usa una imagen más nítida o recorta alrededor del código."
+
+msgid "None"
+msgstr "Ninguno"
+
+msgid "Not authorized to add network connections."
+msgstr "Sin autorización para añadir conexiones de red."
+
+#, c-format
+msgid "Not authorized to see the password of %s."
+msgstr "Sin autorización para ver la contraseña de %s."
+
+msgid "Not connected to Wi-Fi."
+msgstr "Sin conexión Wi-Fi."
+
+msgid "Note"
+msgstr "Nota"
+
+msgid "Nothing to Show Yet"
+msgstr "Aún no hay nada que mostrar"
+
+msgid "Number"
+msgstr "Número"
+
+msgid "On This Computer"
+msgstr "En este equipo"
+
+msgid "Online Account"
+msgstr "Cuenta en línea"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Open Contacts"
+msgstr "Abrir Contactos"
+
+msgid "Open network. Scan the code with a phone camera to join."
+msgstr "Red abierta. Escanea el código con la cámara de un teléfono para unirte."
+
+msgid "Options"
+msgstr "Opciones"
+
+msgid "Organization"
+msgstr "Organización"
+
+msgid "PNG Image"
+msgstr "Imagen PNG"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Password Not Available"
+msgstr "Contraseña no disponible"
+
+msgid "Password copied"
+msgstr "Contraseña copiada"
+
+msgid "Period"
+msgstr "Periodo"
+
+msgid "Phone"
+msgstr "Teléfono"
+
+msgid "Phone Number"
+msgstr "Número de teléfono"
+
+msgid "Pick a picture that shows a code"
+msgstr "Elige una imagen que muestre un código"
+
+msgid "Picture"
+msgstr "Imagen"
+
+msgid "Place"
+msgstr "Lugar"
+
+msgid "Point the camera at a QR code"
+msgstr "Apunta la cámara a un código QR"
+
+msgid "Point your camera at a QR code or a barcode"
+msgstr "Apunta la cámara a un código QR o de barras"
+
+msgid "Point your camera at the code"
+msgstr "Apunta la cámara al código"
+
+msgid "Product Code"
+msgstr "Código de producto"
+
+msgid "QR Code"
+msgstr "Código QR"
+
+#, c-format
+msgid "QR Code %d.png"
+msgstr "Código QR %d.png"
+
+#, c-format
+msgid "QR Code %s"
+msgstr "Código QR %s"
+
+msgid "QR Code Saved"
+msgstr "Código QR guardado"
+
+msgid "QR Code.png"
+msgstr "Código QR.png"
+
+msgid "QR Codes"
+msgstr "Códigos QR"
+
+msgid "QR Codes is not allowed to open this file."
+msgstr "Códigos QR no tiene permiso para abrir este archivo."
+
+#, c-format
+msgid "QR code, %d × %d modules"
+msgstr "Código QR, %d × %d módulos"
+
+#, c-format
+msgid "QR code, version %d"
+msgstr "Código QR, versión %d"
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Read a picture you copied"
+msgstr "Lee una imagen que hayas copiado"
+
+msgid "Read every code in many pictures at once and export the list"
+msgstr "Lee a la vez los códigos de muchas imágenes y exporta la lista"
+
+msgid "Read the codes in a picture or a screenshot"
+msgstr "Lee los códigos de una imagen o una captura"
+
+msgid "Reading the Wi-Fi Network…"
+msgstr "Leyendo la red Wi-Fi…"
+
+msgid "Remove from History"
+msgstr "Quitar del historial"
+
+msgid "SVG Image"
+msgstr "Imagen SVG"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Save Image"
+msgstr "Guardar imagen"
+
+msgid "Save as PNG"
+msgstr "Guardar como PNG"
+
+msgid "Save as PNG (Ctrl+S)"
+msgstr "Guardar como PNG (Ctrl+S)"
+
+msgid "Save as PNG…"
+msgstr "Guardar como PNG…"
+
+msgid "Save as SVG"
+msgstr "Guardar como SVG"
+
+msgid "Save as SVG (Ctrl+Shift+S)"
+msgstr "Guardar como SVG (Ctrl+Mayús+S)"
+
+msgid "Save as SVG…"
+msgstr "Guardar como SVG…"
+
+#, c-format
+msgid "Saved %s"
+msgstr "%s guardado"
+
+msgid "Scan"
+msgstr "Escanear"
+
+msgid "Scan Again"
+msgstr "Analizar otra vez"
+
+msgid "Scan QR codes and barcodes with your camera or from pictures, and create your own."
+msgstr "Escanea códigos QR y de barras con la cámara o desde imágenes, y crea los tuyos."
+
+msgid "Scan Several Images"
+msgstr "Escanear varias imágenes"
+
+msgid "Scan Several Images…"
+msgstr "Escanear varias imágenes…"
+
+msgid "Scan a Code"
+msgstr "Escanear un código"
+
+msgid "Scan a Screenshot…"
+msgstr "Escanear una captura…"
+
+msgid "Scan a code in an area of the screen"
+msgstr "Escanear un código en una zona de la pantalla"
+
+msgid "Scan an Image"
+msgstr "Escanear una imagen"
+
+msgid "Scan an Image…"
+msgstr "Escanear una imagen…"
+
+msgid "Scan the Clipboard"
+msgstr "Escanear el portapapeles"
+
+msgid "Scan with Camera"
+msgstr "Escanear con la cámara"
+
+#, c-format
+msgid "Scanned %s"
+msgstr "Escaneado %s"
+
+msgid "Scanned Codes.csv"
+msgstr "Códigos escaneados.csv"
+
+msgid "Scanning Is Not Available"
+msgstr "El escaneo no está disponible"
+
+#, c-format
+msgid "Scanning Picture %d of %d"
+msgstr "Escaneando la imagen %d de %d"
+
+msgid "Scanning is not available"
+msgstr "El escaneo no está disponible"
+
+msgid "Scanning is not available in this copy of QR Codes"
+msgstr "El escaneo no está disponible en esta copia de Códigos QR"
+
+msgid "Scanning unavailable: built without ZBar."
+msgstr "Escaneo no disponible: compilado sin ZBar."
+
+msgid "Screenshot"
+msgstr "Captura de pantalla"
+
+msgid "Search by name, email or phone"
+msgstr "Buscar por nombre, correo o teléfono"
+
+msgid "Search the Web"
+msgstr "Buscar en la web"
+
+msgid "Secret Key"
+msgstr "Clave secreta"
+
+msgid "Security"
+msgstr "Seguridad"
+
+msgid "Select the part of the screen with the code"
+msgstr "Selecciona la parte de la pantalla con el código"
+
+msgid "Send Message"
+msgstr "Enviar mensaje"
+
+msgid "Service"
+msgstr "Servicio"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Setup link copied. In Authenticator, choose Add Account and paste it."
+msgstr "Enlace de configuración copiado. En Autenticador, elige Añadir cuenta y pégalo."
+
+msgid "Several Images"
+msgstr "Varias imágenes"
+
+msgid "Share Current Wi-Fi"
+msgstr "Compartir el Wi-Fi actual"
+
+msgid "Share a contact card"
+msgstr "Compartir una tarjeta de contacto"
+
+msgid "Share the current Wi-Fi network as a code"
+msgstr "Compartir la red Wi-Fi actual como código"
+
+msgid "Show"
+msgstr "Mostrar"
+
+msgid "Show a code that lets guests join the network you use now"
+msgstr "Muestra un código que permite a los invitados unirse a la red que usas ahora"
+
+msgid "Show on Map"
+msgstr "Mostrar en el mapa"
+
+msgid "Showing the password may require authorization."
+msgstr "Mostrar la contraseña puede requerir autorización."
+
+msgid "Starting the camera…"
+msgstr "Iniciando la cámara…"
+
+msgid "Stop"
+msgstr "Detener"
+
+#, c-format
+msgid "Stopped after %d of %d pictures"
+msgstr "Detenido tras %d de %d imágenes"
+
+msgid "Subject"
+msgstr "Asunto"
+
+msgid "Taking screenshots is not supported by the desktop portal on this system."
+msgstr "El portal de escritorio de este sistema no permite hacer capturas."
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Text Message"
+msgstr "Mensaje de texto"
+
+msgid "Text or Link"
+msgstr "Texto o enlace"
+
+msgid "Text or Web Address"
+msgstr "Texto o dirección web"
+
+#, c-format
+msgid "The %s component of GStreamer is missing."
+msgstr "Falta el componente %s de GStreamer."
+
+msgid "The active connection is not a Wi-Fi network."
+msgstr "La conexión activa no es una red Wi-Fi."
+
+#, c-format
+msgid "The check digit does not match: the last digit should be %d."
+msgstr "El dígito de control no coincide: el último dígito debería ser %d."
+
+msgid "The clipboard does not hold a picture"
+msgstr "El portapapeles no contiene una imagen"
+
+msgid "The desktop portal did not return a screenshot."
+msgstr "El portal de escritorio no devolvió una captura."
+
+msgid "The file is not a picture QR Codes can open."
+msgstr "El archivo no es una imagen que Códigos QR pueda abrir."
+
+msgid "The file no longer exists."
+msgstr "El archivo ya no existe."
+
+msgid "The history file is damaged."
+msgstr "El archivo del historial está dañado."
+
+#, c-format
+msgid "The last %d codes you scanned or created"
+msgstr "Los últimos %d códigos que escaneaste o creaste"
+
+msgid "The network does not broadcast its name"
+msgstr "La red no difunde su nombre"
+
+msgid "The network has no name."
+msgstr "La red no tiene nombre."
+
+#, c-format
+msgid "The password of %s is not saved on this computer."
+msgstr "La contraseña de %s no está guardada en este equipo."
+
+msgid "The password request was cancelled."
+msgstr "Se ha cancelado la petición de la contraseña."
+
+msgid "The saved code is removed. This cannot be undone."
+msgid_plural "Permanently deletes %d saved codes."
+msgstr[0] "Se elimina el código guardado. No se puede deshacer."
+msgstr[1] "Elimina para siempre %d códigos guardados."
+
+#, c-format
+msgid "The saved history could not be read: %s"
+msgstr "No se pudo leer el historial guardado: %s"
+
+msgid "The screenshot could not be taken."
+msgstr "No se pudo hacer la captura."
+
+msgid "This computer has no Wi-Fi adapter."
+msgstr "Este equipo no tiene adaptador Wi-Fi."
+
+msgid "This is not a barcode format."
+msgstr "Esto no es un formato de código de barras."
+
+#, c-format
+msgid "This is too long for a Code 128 barcode: %d characters, the limit is %d."
+msgstr "Demasiado largo para un código Code 128: %d caracteres, el límite es %d."
+
+#, c-format
+msgid "This is too long for a QR code: %d bytes, the limit at this error correction level is %d."
+msgstr "Demasiado largo para un código QR: %d bytes, el límite con este nivel de corrección de errores es %d."
+
+msgid "Time-based (TOTP)"
+msgstr "Por tiempo (TOTP)"
+
+msgid "To"
+msgstr "Hasta"
+
+msgid "Try Again"
+msgstr "Reintentar"
+
+msgid "Try Another Image"
+msgstr "Probar otra imagen"
+
+msgid "Turn text, a link, a Wi-Fi network or a contact into a QR code, or make a barcode"
+msgstr "Convierte un texto, un enlace, una red Wi-Fi o un contacto en un código QR, o crea un código de barras"
+
+msgid "Two-Factor Account"
+msgstr "Cuenta de dos factores"
+
+msgid "Two-Factor Setup Code"
+msgstr "Código de configuración de dos factores"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Type a card or choose someone from Contacts"
+msgstr "Escribe una tarjeta o elige a alguien de Contactos"
+
+msgid "Type the Password"
+msgstr "Escribir la contraseña"
+
+msgid "Type the name and password of a network"
+msgstr "Escribe el nombre y la contraseña de una red"
+
+msgid "Type the text for the barcode."
+msgstr "Escribe el texto del código de barras."
+
+msgid "UPC-A"
+msgstr "UPC-A"
+
+msgid "Use the Camera"
+msgstr "Usar la cámara"
+
+#, c-format
+msgid "Version %d, %d by %d modules, %d bytes"
+msgstr "Versión %d, %d por %d módulos, %d bytes"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "WEP"
+msgstr "WEP"
+
+msgid "WPA/WPA2"
+msgstr "WPA/WPA2"
+
+msgid "WPA3"
+msgstr "WPA3"
+
+msgid "Wait for QR Codes to finish reading before moving it"
+msgstr "Espera a que Códigos QR termine de leer antes de moverlo"
+
+msgid "Web Link"
+msgstr "Enlace web"
+
+msgid "Website"
+msgstr "Sitio web"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+#, c-format
+msgid "Wi-Fi %s"
+msgstr "Wi-Fi %s"
+
+msgid "Wi-Fi Network"
+msgstr "Red Wi-Fi"
+
+msgid "With the camera, from an image or from the screen"
+msgstr "Con la cámara, de una imagen o de la pantalla"
+
+msgid "Write Email"
+msgstr "Escribir correo"
+
+msgid "Yes"
+msgstr "Sí"
+
+#, c-format
+msgid "on %s"
+msgstr "el %s"
+
+#, c-format
+msgid "today at %s"
+msgstr "hoy a las %s"
+
+#, c-format
+msgid "yesterday at %s"
+msgstr "ayer a las %s"

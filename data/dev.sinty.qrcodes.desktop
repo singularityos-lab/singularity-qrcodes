@@ -1,6 +1,10 @@
 [Desktop Entry]
 Name=QR Codes
+Name[es]=Códigos QR
+Name[it]=Codici QR
 Comment=Scan and create QR codes and barcodes
+Comment[es]=Escanea y crea códigos QR y de barras
+Comment[it]=Scansiona e crea codici QR e codici a barre
 Exec=singularity-qrcodes
 Icon=dev.sinty.qrcodes
 Terminal=false
@@ -8,17 +12,25 @@ Type=Application
 Categories=Utility;
 X-Sinty-FormFactors=desktop;tablet;phone
 Keywords=qr;qrcode;code;barcode;ean;upc;code128;scan;scanner;generate;wifi;camera;contact;
+Keywords[es]=qr;qrcode;código;barras;ean;upc;code128;escanear;escáner;generar;wifi;cámara;contacto;
+Keywords[it]=qr;qrcode;codice;barre;ean;upc;code128;scansione;scanner;generare;wifi;fotocamera;contatto;
 StartupWMClass=dev.sinty.qrcodes
 Actions=scan-screen;new-code;share-wifi;
 
 [Desktop Action scan-screen]
 Name=Scan from Screen
+Name[es]=Escanear de la pantalla
+Name[it]=Scansiona dallo schermo
 Exec=singularity-qrcodes --scan-screen
 
 [Desktop Action new-code]
 Name=New Code
+Name[es]=Código nuevo
+Name[it]=Nuovo codice
 Exec=singularity-qrcodes --new-code
 
 [Desktop Action share-wifi]
 Name=Share Wi-Fi
+Name[es]=Compartir Wi-Fi
+Name[it]=Condividi Wi-Fi
 Exec=singularity-qrcodes --share-wifi
