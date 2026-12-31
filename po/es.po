@@ -965,3 +965,31 @@ msgstr "hoy a las %s"
 #, c-format
 msgid "yesterday at %s"
 msgstr "ayer a las %s"
+
+msgid "As a QR code"
+msgstr "Como código QR"
+
+msgid "Share Network"
+msgstr "Compartir la red"
+
+msgid "Reading the Wi-Fi network…"
+msgstr "Leyendo la red Wi-Fi…"
+
+msgid "Show Code"
+msgstr "Mostrar código"
+
+msgid "Hide Code"
+msgstr "Ocultar código"
+
+msgid "The code could not be drawn."
+msgstr "No se pudo dibujar el código."
+
+msgid "Show a code that a phone camera can scan to join the Wi-Fi network this computer is using. The code contains the network password."
+msgstr "Muestra un código que la cámara de un teléfono puede leer para unirse a la red Wi-Fi que usa este equipo. El código contiene la contraseña de la red."
+
+#, c-format
+msgid "Show a code that a phone camera can scan to join %s. The code contains the network password."
+msgstr "Muestra un código que la cámara de un teléfono puede leer para unirse a %s. El código contiene la contraseña de la red."
+
+msgid "Share Wi-Fi"
+msgstr "Compartir Wi-Fi"
